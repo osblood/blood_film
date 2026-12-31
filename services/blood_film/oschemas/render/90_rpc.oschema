@@ -1,0 +1,13 @@
+# blood_film.render — headless rendering, WAV audio mixing, interchange export, and scopes
+
+service RenderService {
+  version:     "0.1.0"
+  description: "Render composited video frames, PNG sequences, stereo WAV mixes, interchange files, and video scopes."
+  auth:        enforced
+
+  render_frame(request: FrameRenderReq)         -> FrameRendered    error: Failed @auth("film.render")
+  render_audio(request: AudioRenderReq)         -> AudioRendered    error: Failed @auth("film.render")
+  render_sequence(request: SequenceRenderReq)   -> SequenceRendered error: Failed @auth("film.render")
+  export_interchange(request: InterchangeReq)   -> InterchangeOut   error: Failed @auth("film.render")
+  scopes_measure(request: ScopeReq)             -> ScopeMetrics     error: Failed @auth("film.render") @readonly
+}

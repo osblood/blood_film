@@ -1,0 +1,9 @@
+# blood_film.timeline — why a timeline call failed
+
+# not_open=unknown project_id | not_found=missing media/track/clip | invalid=bad timecode or parameter | locked=track is locked
+FailedKind = "not_open" | "not_found" | "invalid" | "locked"
+
+Failed = {
+  kind:    FailedKind
+  detail?: str
+}

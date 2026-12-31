@@ -1,5 +1,5 @@
 /// Hostless PoraUI harness tests for Blood Film main workflows (checking model AND speak()).
-namespace hfilm
+namespace hfilm_ui
 
 fn open_scene(name: str, dark: bool = true) -> poraui.scene.Harness<Model, Msg> {
     let h = poraui.scene.Harness.open<Model, Msg>(scene(name, dark), 1280.0, 820.0, dark)

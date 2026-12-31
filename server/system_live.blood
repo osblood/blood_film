@@ -1,0 +1,11 @@
+/// Implementation of the `blood_film.system` OSchema domain.
+namespace film_server.system
+
+pub layer SystemApi.Live: SystemApi needs { rpcbin.Caller, film_server.Store, std.sys.Clock } {
+    fn ping() -> bool fails { rpcbin.Fault } { true }
+
+    fn health() -> Health fails { rpcbin.Fault } {
+        let _ = film_server.require_caller()?
+        film_server.Store.health(film_server.now_seconds())
+    }
+}

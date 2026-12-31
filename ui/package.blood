@@ -1,7 +1,7 @@
-/// `hfilm`: Blood Film native GPU non-linear video editor and headless CLI.
+/// `hfilm_ui`: Blood Film native GPU desktop studio on PoraUI. Its headless server & CLI is `server/` (`hfilm`).
 Package {
-    name: "hfilm"
-    entry: "hfilm.main"
+    name: "hfilm_ui"
+    entry: "hfilm_ui.main"
     ffi: .Some { value: Ffi { symbols: [] } }
     deps: [
         Dep { name: "film_time", source: .Path { path: "../lib/film_time" } }

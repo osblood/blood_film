@@ -1,0 +1,22 @@
+O:
+format  = "hero.intent/1"
+level   = "module"
+module  = "blood_film"
+summary = "Headless non-linear video editor: multi-track timelines, color grading, audio mixing, and render/interchange export."
+description = "Manages open Blood Film video projects in memory or on disk, edits multi-track video and audio timelines, applies linear-light color grades and transitions, renders PNG/JPEG/BMP/FFV1 frames and stereo WAV mixes, and exports CMX 3600 EDL, FCPXML, and OTIO."
+keywords = ["video", "film", "timeline", "editor", "nle", "color", "grade", "render", "edl", "fcpxml", "otio", "audio", "wav"]
+
+purposes = [
+  "create a new video editing project",
+  "open a bfilm video project file",
+  "cut and split video clips on a timeline",
+  "trim or ripple delete clips in a video sequence",
+  "add a cross dissolve or wipe transition between clips",
+  "color grade a video clip with exposure and contrast",
+  "apply a warm cinema or noir monochrome look preset",
+  "measure the luma waveform scopes of a video frame",
+  "render a single frame of a timeline to PNG or FFV1",
+  "mix audio tracks and export a stereo WAV soundtrack",
+  "export a video timeline as CMX 3600 EDL",
+  "export a video sequence to FCPXML or OpenTimelineIO",
+]

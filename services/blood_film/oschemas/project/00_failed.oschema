@@ -1,0 +1,9 @@
+# blood_film.project — why a project call failed
+
+# io=file read/write failed | format=invalid bfilm/json | not_open=unknown project_id | not_found=missing item | invalid=bad argument | unsaved=close needs discard
+FailedKind = "io" | "format" | "not_open" | "not_found" | "invalid" | "unsaved"
+
+Failed = {
+  kind:    FailedKind
+  detail?: str
+}

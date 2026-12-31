@@ -1,0 +1,113 @@
+O:
+format  = "hero.intent/1"
+level   = "domain"
+module  = "blood_film"
+domain  = "timeline"
+summary = "Add media, edit video and audio tracks, split/trim/move clips, set transitions, color grade, and place markers."
+
+purposes = [
+  "add a title card or color bars to the media bin",
+  "place a media clip onto video track V1",
+  "split a video clip at a specific timecode",
+  "trim or ripple delete a clip on the timeline",
+  "add a cross dissolve or wipe transition to a clip",
+  "adjust exposure contrast and saturation on a video clip",
+  "apply a cinema warm or noir color preset",
+  "add an opacity or audio volume keyframe",
+  "add a timeline marker and seek the playhead",
+]
+
+[[method]]
+name    = "media_add"
+summary = "Add a generator, title card, still image, or audio clip to the media bin."
+purposes = ["add SMPTE color bars to the film bin", "create a title card media asset in Blood Film"]
+
+[[method]]
+name    = "media_list"
+summary = "List all media items in a project's media bin."
+purposes = ["list media items in the film project", "show clips available in the media bin"]
+
+[[method]]
+name    = "track_add"
+summary = "Add a new video or audio track to the active sequence."
+purposes = ["add another video track to the sequence", "create a new audio track in Blood Film"]
+
+[[method]]
+name    = "track_set"
+summary = "Toggle track visibility, mute, solo, gain dB, or stereo pan."
+purposes = ["mute audio track A1 in the timeline", "hide video track V2 or adjust audio gain"]
+
+[[method]]
+name    = "track_list"
+summary = "List all video and audio tracks in the active sequence."
+purposes = ["list tracks in the film timeline", "inspect video and audio track settings"]
+
+[[method]]
+name    = "clip_add"
+summary = "Overwrite-place a media item onto a track at a given timecode."
+purposes = ["place a clip onto V1 at two seconds", "put an audio track bed onto A1"]
+
+[[method]]
+name    = "clip_list"
+summary = "List all placed clips across video and audio tracks."
+purposes = ["list clips on the film timeline", "inspect all video and audio clips in the sequence"]
+
+[[method]]
+name    = "clip_split"
+summary = "Razor-split a clip (or all tracks) at a timecode or playhead."
+purposes = ["split the video clip at 00:00:02:00", "razor cut all tracks at the playhead"]
+
+[[method]]
+name    = "clip_trim"
+summary = "Trim clip start and duration, optionally rippling downstream clips."
+purposes = ["trim the end of a video clip", "ripple trim a clip duration on the timeline"]
+
+[[method]]
+name    = "clip_move"
+summary = "Move a clip to a new timeline position."
+purposes = ["move a video clip later on the timeline", "reposition an audio clip to a new timecode"]
+
+[[method]]
+name    = "clip_remove"
+summary = "Remove a clip, optionally ripple-deleting the gap."
+purposes = ["delete a clip from the timeline", "ripple delete the selected video clip"]
+
+[[method]]
+name    = "transition_set"
+summary = "Attach a cross dissolve, dip to black/white, wipe, or fade transition."
+purposes = ["add a 16-frame cross dissolve on a clip", "set a dip to black transition at clip end"]
+
+[[method]]
+name    = "color_grade"
+summary = "Adjust linear-light exposure, contrast, saturation, white balance, lift, gamma, and gain."
+purposes = ["increase exposure and contrast on a video clip", "adjust color grading wheels on a shot"]
+
+[[method]]
+name    = "color_preset"
+summary = "Apply a built-in creative color look preset to a clip."
+purposes = ["apply the cinema warm look to a shot", "make a video clip noir monochrome"]
+
+[[method]]
+name    = "keyframe_set"
+summary = "Set an animated opacity, scale, or audio volume_db keyframe."
+purposes = ["fade clip opacity with keyframes", "animate audio clip volume dB over time"]
+
+[[method]]
+name    = "marker_add"
+summary = "Place a named colored marker on the timeline."
+purposes = ["add a timeline marker at the playhead", "mark an act break on the video sequence"]
+
+[[method]]
+name    = "transport_seek"
+summary = "Move the sequence playhead to a timecode, frame, or second offset."
+purposes = ["seek the playhead to 00:00:03:00", "jump to frame 48 on the timeline"]
+
+[[method]]
+name    = "command_exec"
+summary = "Run any registered Blood Film engine command with JSON parameters."
+purposes = ["execute a raw Blood Film engine command", "run a JSON timeline command headlessly"]
+
+[[method]]
+name    = "command_list"
+summary = "List all registered Blood Film engine commands and their schemas."
+purposes = ["list available Blood Film engine commands", "show all supported headless editing commands"]

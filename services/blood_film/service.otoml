@@ -1,0 +1,17 @@
+O:
+format      = "hero.service/1"
+name        = "blood_film"
+title       = "Blood Film"
+line        = "Non-linear video editor in Blood: timelines, color grading, audio mixing, and render export"
+description = "Creates, opens, edits, color grades, mixes, and renders multi-track video timelines headlessly over binary RPC or from the command line."
+status      = "construction"
+tags        = []
+
+[[programs]]
+name = "hfilm"
+kind = "daemon"
+dir  = "server"
+line = "The headless RPC backend (--server) and command line."
+
+[run]
+args = ["--server"]

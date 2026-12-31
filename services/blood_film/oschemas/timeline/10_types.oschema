@@ -1,0 +1,168 @@
+# blood_film.timeline — media, track, clip, transition, color grade, and command types
+
+MediaSummary = {
+  media_id:    u64
+  name:        str
+  kind:        str
+  bin:         str
+  duration_tc: str
+  path:        str
+}
+
+MediaAdd = {
+  project_id: str
+  name:       str
+  kind:       str  # bars|gradient|solid|checker|title|image|tone|wav
+  seconds?:   f64  # ?=4.0
+  path?:      str  # for image or wav
+  title?:     str  # title card primary text
+  subtitle?:  str  # title card subtitle
+  tone_hz?:   f64  # audio tone frequency Hz; ?=440
+  bin?:       str  # ?="Master"
+}
+
+TrackSummary = {
+  track_id:   u64
+  name:       str
+  kind:       str  # video|audio
+  visible:    bool
+  muted:      bool
+  solo:       bool
+  locked:     bool
+  volume_db:  f64
+  pan:        f64
+  clip_count: u64
+}
+
+TrackAdd = {
+  project_id: str
+  kind:       str # video|audio
+  name:       str
+}
+
+TrackSet = {
+  project_id: str
+  track:      str  # e.g. "V1" or "A1"
+  visible?:   bool
+  muted?:     bool
+  solo?:      bool
+  volume_db?: f64  # -60..12
+  pan?:       f64  # -1..1
+}
+
+ClipSummary = {
+  clip_id:       u64
+  media_id:      u64
+  track:         str
+  name:          str
+  start_tc:      str
+  duration_tc:   str
+  speed:         f64
+  opacity:       f64
+  scale:         f64
+  transition_in: str
+  grade_preset:  str
+  grade_active:  bool
+}
+
+ClipAdd = {
+  project_id: str
+  track:      str  # e.g. "V1", "V2", "A1"
+  media_id:   u64
+  start?:     str  # SMPTE TC, frames ("48f"), or seconds; ?=playhead
+  duration?:  str  # ?=media duration
+  label?:     str  # clip label color
+}
+
+ClipSplit = {
+  project_id: str
+  clip_id?:   u64 # ?=razor all unlocked clips at `at`
+  at?:        str # ?=playhead
+}
+
+ClipTrim = {
+  project_id: str
+  clip_id:    u64
+  start:      str
+  duration:   str
+  ripple?:    bool
+}
+
+ClipMove = {
+  project_id: str
+  clip_id:    u64
+  start:      str
+}
+
+ClipRemove = {
+  project_id: str
+  clip_id:    u64
+  ripple?:    bool
+}
+
+TransitionSet = {
+  project_id: str
+  clip_id:    u64
+  kind:       str  # none|dissolve|dip_black|dip_white|wipe_left|wipe_right|wipe_up|wipe_down|fade_in|fade_out
+  frames?:    i64  # ?=12
+  side?:      str  # in|out; ?="in"
+}
+
+ColorGradeSet = {
+  project_id:   str
+  clip_id:      u64
+  exposure?:    f64 # stops -4..+4
+  contrast?:    f64 # 0.2..2.0
+  saturation?:  f64 # 0..2.5
+  temperature?: f64 # Kelvin 2000..12000
+  tint?:        f64 # -1..+1
+  vibrance?:    f64 # -1..+1
+  lift?:        f64 # -0.5..+0.5
+  gamma?:       f64 # 0.2..3.0
+  gain?:        f64 # 0.2..3.0
+}
+
+ColorPresetSet = {
+  project_id: str
+  clip_id:    u64
+  preset:     str # none|cinema_warm|noir_mono|teal_orange|vintage_fade|vivid_pop
+}
+
+KeyframeSet = {
+  project_id: str
+  clip_id:    u64
+  param:      str # opacity|scale|volume_db
+  at:         str # local clip offset TC/sec/frames
+  value:      f64
+}
+
+MarkerAdd = {
+  project_id: str
+  name:       str
+  at?:        str # ?=playhead
+  color?:     str # ?="green"
+  comment?:   str
+}
+
+SeekSet = {
+  project_id: str
+  at:         str # SMPTE TC, frames ("48f"), or seconds
+}
+
+CommandRun = {
+  project_id:  str
+  command:     str # registered engine command id
+  params_json: str # JSON object string, e.g. "{}"
+}
+
+CommandResult = {
+  command: str
+  output:  str # JSON result string
+}
+
+CommandInfo = {
+  id:       str
+  category: str
+  summary:  str
+  params:   str
+}

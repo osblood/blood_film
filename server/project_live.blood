@@ -1,0 +1,113 @@
+/// Implementation of the `blood_film.project` OSchema domain.
+namespace film_server.project
+
+priv fn fail_project(kind: FailedKind, detail: str) -> rpcbin.Fault {
+    let data = std.json.encode(Failed { kind, detail: .Some(detail.clone()) })
+    rpcbin.declared(0, detail, .Some(data))
+}
+
+pub layer ProjectApi.Live: ProjectApi needs { rpcbin.Caller, film_server.Store, std.sys.Fs } {
+    fn project_create(request: ProjectCreate) -> ProjectInfo fails { rpcbin.Fault } {
+        let _ = film_server.require_caller()?
+        let session = if (request.demo ?? false) {
+            let s = film_engine.Session.demo()
+            if request.name is .Some(n) && !n.trim().is_empty() { s.project.name = n.clone() }
+            move s
+        } else {
+            let fps = if request.fps is .Some(f) {
+                film_time.FrameRate.parse(f) catch {
+                    film_time.TimeError { detail } => fail fail_project(.Invalid, detail)
+                }
+            } else { film_time.FPS_24 }
+            let width = request.width ?? 1280u32
+            let height = request.height ?? 720u32
+            if width == 0 || height == 0 {
+                fail fail_project(.Invalid, "width and height must be positive")
+            }
+            let settings = film_project.SequenceSettings {
+                width, height, fps, drop_frame: fps.supports_drop_frame(), sample_rate: 48000, channels: 2
+            }
+            let p = film_project.Project.new(request.name ?? "Untitled Film", settings)
+            film_engine.Session { project: move p }
+        }
+        let pid = film_server.Store.insert_new(session.clone())
+        film_server.Store.bump_commands()
+        film_server.session_to_info(pid, session)
+    }
+
+    fn project_open(path: str) -> ProjectInfo fails { rpcbin.Fault } {
+        let _ = film_server.require_caller()?
+        if path.trim().is_empty() { fail fail_project(.Invalid, "path cannot be empty") }
+        let loaded = film_io.load_project_file(path) catch {
+            film_io.IoError { detail } => {
+                let kind = if detail.contains("cannot read") { FailedKind.Io } else { FailedKind.Format }
+                fail fail_project(kind, detail)
+            }
+        }
+        let session = film_engine.Session { project: move loaded, project_path: path.clone(), dirty: false }
+        let pid = film_server.Store.insert_new(session.clone())
+        film_server.Store.bump_commands()
+        film_server.session_to_info(pid, session)
+    }
+
+    fn project_list() -> std.Vec<ProjectInfo> fails { rpcbin.Fault } {
+        let _ = film_server.require_caller()?
+        film_server.Store.list_info()
+    }
+
+    fn project_info(project_id: str) -> ProjectInfo fails { rpcbin.Fault } {
+        let _ = film_server.require_caller()?
+        let .Some(s) = film_server.Store.get(project_id) else {
+            fail fail_project(.NotOpen, "project $project_id is not open")
+        }
+        film_server.session_to_info(project_id, s)
+    }
+
+    fn project_save(request: ProjectSave) -> ProjectInfo fails { rpcbin.Fault } {
+        let _ = film_server.require_caller()?
+        let .Some(s) = film_server.Store.get(request.project_id) else {
+            fail fail_project(.NotOpen, "project ${request.project_id} is not open")
+        }
+        let out_path = request.path ?? s.project_path.clone()
+        if out_path.trim().is_empty() {
+            fail fail_project(.Invalid, "save requires a path when project has never been saved")
+        }
+        film_io.save_project_file(out_path, s.project) catch {
+            film_io.IoError { detail } => fail fail_project(.Io, detail)
+        }
+        s.project_path = out_path.clone()
+        s.dirty = false
+        let info = film_server.session_to_info(request.project_id, s)
+        let _ = film_server.Store.put(request.project_id, move s)
+        film_server.Store.bump_commands()
+        move info
+    }
+
+    fn project_close(request: ProjectClose) -> bool fails { rpcbin.Fault } {
+        let _ = film_server.require_caller()?
+        let .Some(s) = film_server.Store.get(request.project_id) else {
+            fail fail_project(.NotOpen, "project ${request.project_id} is not open")
+        }
+        if s.dirty && !(request.discard ?? false) {
+            fail fail_project(.Unsaved, "project ${request.project_id} has unsaved changes; pass discard=true or save first")
+        }
+        film_server.Store.bump_commands()
+        film_server.Store.remove(request.project_id)
+    }
+
+    fn project_undo(request: ProjectUndo) -> ProjectInfo fails { rpcbin.Fault } {
+        let _ = film_server.require_caller()?
+        let .Some(s) = film_server.Store.get(request.project_id) else {
+            fail fail_project(.NotOpen, "project ${request.project_id} is not open")
+        }
+        if (request.redo ?? false) {
+            let _ = s.redo()
+        } else {
+            let _ = s.undo()
+        }
+        let info = film_server.session_to_info(request.project_id, s)
+        let _ = film_server.Store.put(request.project_id, move s)
+        film_server.Store.bump_commands()
+        move info
+    }
+}

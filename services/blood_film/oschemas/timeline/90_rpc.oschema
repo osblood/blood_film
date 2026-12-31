@@ -1,0 +1,34 @@
+# blood_film.timeline — multi-track editing, color grading, keyframes, and commands
+
+service TimelineService {
+  version:     "0.1.0"
+  description: "Edit media bins, video/audio tracks, clips, transitions, color grades, keyframes, markers, and playhead."
+  auth:        enforced
+
+  # ── media & tracks ────────────────────────────────────────────────────────
+  media_add(request: MediaAdd)             -> MediaSummary   error: Failed @auth("film.timeline")
+  media_list(project_id: str)              -> [MediaSummary] error: Failed @auth("film.timeline") @readonly
+  track_add(request: TrackAdd)             -> TrackSummary   error: Failed @auth("film.timeline")
+  track_set(request: TrackSet)             -> TrackSummary   error: Failed @auth("film.timeline")
+  track_list(project_id: str)              -> [TrackSummary] error: Failed @auth("film.timeline") @readonly
+
+  # ── clips & edits ─────────────────────────────────────────────────────────
+  clip_add(request: ClipAdd)               -> ClipSummary    error: Failed @auth("film.timeline")
+  clip_list(project_id: str)               -> [ClipSummary]  error: Failed @auth("film.timeline") @readonly
+  clip_split(request: ClipSplit)           -> [ClipSummary]  error: Failed @auth("film.timeline")
+  clip_trim(request: ClipTrim)             -> ClipSummary    error: Failed @auth("film.timeline")
+  clip_move(request: ClipMove)             -> ClipSummary    error: Failed @auth("film.timeline")
+  clip_remove(request: ClipRemove)         -> bool           error: Failed @auth("film.timeline")
+
+  # ── transitions, color, animation & markers ───────────────────────────────
+  transition_set(request: TransitionSet)   -> ClipSummary    error: Failed @auth("film.timeline")
+  color_grade(request: ColorGradeSet)      -> ClipSummary    error: Failed @auth("film.timeline")
+  color_preset(request: ColorPresetSet)    -> ClipSummary    error: Failed @auth("film.timeline")
+  keyframe_set(request: KeyframeSet)       -> ClipSummary    error: Failed @auth("film.timeline")
+  marker_add(request: MarkerAdd)           -> u64            error: Failed @auth("film.timeline")
+  transport_seek(request: SeekSet)         -> str            error: Failed @auth("film.timeline") # returns new playhead TC
+
+  # ── unified command engine ────────────────────────────────────────────────
+  command_exec(request: CommandRun)        -> CommandResult  error: Failed @auth("film.timeline")
+  command_list()                           -> [CommandInfo]                @auth("film.timeline") @readonly
+}

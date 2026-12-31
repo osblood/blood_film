@@ -1,6 +1,6 @@
 /// Program Monitor canvas renderer (with live GPU texture or scanline-merged vector fallback)
 /// and live 64-column Luma Waveform Scope canvas for the Color workspace.
-namespace hfilm
+namespace hfilm_ui
 
 priv fn srgb_to_linear_f32(b: u8) -> f32 {
     let u = b.to_f32() / 255.0

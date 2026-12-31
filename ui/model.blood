@@ -1,5 +1,5 @@
 /// Elm-style UI model, messages, scene presets, and state transitions for Blood Film (`hfilm`).
-namespace hfilm
+namespace hfilm_ui
 
 /// Preview resolution for fast interactive Program Monitor rendering.
 pub const PREVIEW_W: u32 = 160

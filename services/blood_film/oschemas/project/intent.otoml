@@ -1,0 +1,73 @@
+O:
+format  = "hero.intent/1"
+level   = "domain"
+module  = "blood_film"
+domain  = "project"
+summary = "Create, open, list, inspect, save, undo/redo, and close video editing projects."
+
+purposes = [
+  "create a new empty video project",
+  "start a demo video editing project",
+  "open an existing bfilm project file",
+  "list all currently open film projects",
+  "save my video editing project to disk",
+  "undo or redo the last timeline edit",
+  "close an open film project",
+]
+
+[[method]]
+name    = "project_create"
+summary = "Create a new empty or demo video project and return its project_id."
+purposes = [
+  "create a new 24fps video project",
+  "start a new demo film project",
+  "make an empty Blood Film project at 1080p",
+]
+
+[[method]]
+name    = "project_open"
+summary = "Open a .bfilm or .json project file from disk."
+purposes = [
+  "open a saved bfilm project from disk",
+  "load my video project file for headless editing",
+]
+
+[[method]]
+name    = "project_list"
+summary = "List every currently open Blood Film project."
+purposes = [
+  "list open video projects in Blood Film",
+  "show which film projects are loaded",
+]
+
+[[method]]
+name    = "project_info"
+summary = "Inspect metadata, resolution, duration, and clip counts of an open project."
+purposes = [
+  "inspect duration and track counts of a film project",
+  "show summary info for an open video project",
+]
+
+[[method]]
+name    = "project_save"
+summary = "Save an open project to a .bfilm ZIP bundle or .json file."
+purposes = [
+  "save the open video project to disk",
+  "save the film project under a new bfilm filename",
+]
+
+[[method]]
+name    = "project_close"
+summary = "Close an open video project handle."
+purposes = [
+  "close an open video editing project",
+  "discard unsaved changes and close the film project",
+]
+
+[[method]]
+name    = "project_undo"
+summary = "Undo or redo the most recent edit on an open project."
+purposes = [
+  "undo the last edit on my film timeline",
+  "redo the undone video edit",
+]

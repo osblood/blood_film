@@ -1,0 +1,15 @@
+# blood_film.project — project lifecycle RPCs
+
+service ProjectService {
+  version:     "0.1.0"
+  description: "Create, open, list, inspect, save, undo/redo, and close Blood Film projects."
+  auth:        enforced
+
+  project_create(request: ProjectCreate) -> ProjectInfo   error: Failed @auth("film.project") # create empty or demo project
+  project_open(path: str)                -> ProjectInfo   error: Failed @auth("film.project") # load .bfilm or .json from disk
+  project_list()                         -> [ProjectInfo]               @auth("film.project") @readonly
+  project_info(project_id: str)          -> ProjectInfo   error: Failed @auth("film.project") @readonly
+  project_save(request: ProjectSave)     -> ProjectInfo   error: Failed @auth("film.project") # write .bfilm ZIP or .json
+  project_close(request: ProjectClose)   -> bool          error: Failed @auth("film.project")
+  project_undo(request: ProjectUndo)     -> ProjectInfo   error: Failed @auth("film.project") # undo or redo last snapshot
+}

@@ -4,13 +4,13 @@
 
 ## Purpose and Scope
 
-Blood Film ships as a single native binary (`hfilm`) that serves two roles over the same editing engine:
+Blood Film ships as two native binaries over the same pure-Blood editing engine:
 
-| Mode | Entry Point | Use Case |
+| Binary / Mode | Entry Point | Use Case |
 |---|---|---|
-| Native GPU Studio | `hfilm` / `hfilm --project cut.bfilm` | Interactive desktop editing with Program Monitor, Media Bin, Multi-Track Timeline, Color Grading & Scopes, Audio Mixer, and Export panels |
-| Headless CLI & Automation | `hfilm info\|new\|frame\|render\|edl\|fcpxml\|otio\|exec\|run\|commands` | Scripted batch editing, frame rendering, WAV mixing, EDL/FCPXML/OTIO interchange, and AI-agent automation |
-| Visual Capture & Debug | `hfilm --scene ... --snap ...` / `hfilm --debug` | Deterministic offscreen PNG snapshots and live UI inspection |
+| Headless RPC Backend (`hfilm --server`) | `server/` (`film_server.main`) | Zero-GUI OSchema binary RPC daemon (`project`, `timeline`, `render`, `system` domains) on `rpc_bin.sock` |
+| Headless CLI (`hfilm <cmd>`) | `server/` (`film_server.main`) | Scripted batch editing, frame rendering, WAV mixing, EDL/FCPXML/OTIO interchange, and AI-agent automation |
+| Native GPU Studio (`hfilm_ui`) | `ui/` (`hfilm_ui.main`) | Interactive desktop editing on PoraUI with Program Monitor, Media Bin, Multi-Track Timeline, Color Grading & Scopes, Audio Mixer, Export, `--scene`/`--snap`, and `--debug` |
 
 ## Key Capabilities
 

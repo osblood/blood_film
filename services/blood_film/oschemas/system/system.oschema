@@ -1,0 +1,17 @@
+# blood_film.system — service health and readiness
+
+Health = {
+  version:       str
+  uptime_s:      u64
+  open_projects: u64
+  total_clips:   u64
+  commands_run:  u64
+}
+
+service SystemService {
+  version:     "0.1.0"
+  description: "Liveness ping and runtime health summary for the headless blood_film RPC service."
+
+  ping()   -> bool   @auth(public)
+  health() -> Health @readonly
+}

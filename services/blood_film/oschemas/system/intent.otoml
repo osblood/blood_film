@@ -1,0 +1,22 @@
+O:
+format  = "hero.intent/1"
+level   = "domain"
+module  = "blood_film"
+domain  = "system"
+summary = "Check liveness and health metrics of the blood_film headless RPC backend."
+
+purposes = [
+  "check if blood_film RPC service is alive",
+  "inspect open projects and uptime of Blood Film",
+  "get health status of the headless film backend",
+]
+
+[[method]]
+name    = "ping"
+summary = "Public liveness check returning true."
+purposes = ["ping the blood_film backend", "verify Blood Film server responds"]
+
+[[method]]
+name    = "health"
+summary = "Return version, uptime, open project count, total clips, and executed commands."
+purposes = ["check blood_film service health and uptime", "see how many film projects are open in memory"]

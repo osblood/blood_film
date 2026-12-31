@@ -1,7 +1,5 @@
-/// Headless CLI subcommands for `hfilm` (`info`, `new`, `frame`, `render`, `edl`, `fcpxml`, `otio`, `exec`, `run`, `commands`).
-namespace hfilm
-
-pub const VERSION: str = "0.1.0"
+/// Headless CLI subcommands for `hfilm` (`new`, `info`, `frame`, `render`, `edl`, `fcpxml`, `otio`, `exec`, `run`, `commands`).
+namespace film_server
 
 pub const CLI_HELP: str = "
 Subcommands (headless CLI):
@@ -25,6 +23,7 @@ Subcommands (headless CLI):
                        run a JSONL command script in order
   commands [filter] [--json]
                        list all registered engine commands
+  --server [TEST_NAME] run the headless OSchema binary RPC backend (optionally under TEST_NAME)
 "
 
 priv fn opt_val(args: Vec<str>, flag: str) -> Option<str> {
@@ -39,9 +38,6 @@ priv fn load_cli_session(args: Vec<str>) -> film_engine.Session needs { std.sys.
         let s = film_engine.Session.new()
         let _ = s.execute("project.open", "{\"path\":${std.json.encode(path)}}")?
         return move s
-    }
-    if args.contains("--demo") {
-        return film_engine.Session.demo()
     }
     film_engine.Session.demo()
 }
@@ -58,7 +54,7 @@ priv fn out_line(s: str) needs { std.sys.Stdio } {
     let _ = std.sys.Stdio.write_out("$s\n") ?? ()
 }
 
-/// Dispatch CLI subcommands. Returns `Some(exit_code)` when handled, or `None` to fall through to window/capture.
+/// Dispatch CLI subcommands. Returns `Some(exit_code)` when handled, or `None` to pass to `command_line.standard` / `--server`.
 pub fn try_cli(args: Vec<str>) -> Option<u8> needs { std.sys.Fs, std.sys.Stdio } {
     if args.len() == 0 { return .None }
     match args[0] {
@@ -92,12 +88,8 @@ priv fn cli_new(args: Vec<str>) -> u8 needs { std.sys.Fs, std.sys.Stdio } {
                 film_time.TimeError { detail } => { std.sys.Stdio.eprintln(detail); return 2 }
             }
         } else { film_time.FPS_24 }
-        let width: u32 = if opt_val(args, "--width") is .Some(w) {
-            (std.num.parse_u64(w) ?? 1280u64).to_u32()
-        } else { 1280u32 }
-        let height: u32 = if opt_val(args, "--height") is .Some(h) {
-            (std.num.parse_u64(h) ?? 720u64).to_u32()
-        } else { 720u32 }
+        let width: u32 = if opt_val(args, "--width") is .Some(w) { (std.num.parse_u64(w) ?? 1280u64).to_u32() } else { 1280u32 }
+        let height: u32 = if opt_val(args, "--height") is .Some(h) { (std.num.parse_u64(h) ?? 720u64).to_u32() } else { 720u32 }
         let name = opt_val(args, "--name") ?? "Untitled Film"
         film_project.Project.new(name, film_project.SequenceSettings { width, height, fps, drop_frame: fps.supports_drop_frame() })
     }
@@ -200,10 +192,10 @@ priv fn cli_edl(args: Vec<str>) -> u8 needs { std.sys.Fs, std.sys.Stdio } {
         film_io.IoError { detail } => { std.sys.Stdio.eprintln("hfilm edl: $detail"); return 1 }
     }
     if opt_val(args, "--out") is .Some(out_p) {
-        std.sys.Fs.write(out_p, std.bytes.of_str(edl)) catch {
-            _ => { std.sys.Stdio.eprintln("hfilm edl: cannot write $out_p"); return 1 }
+        let bytes = film_io.write_text_file(out_p, edl) catch {
+            film_io.IoError { detail } => { std.sys.Stdio.eprintln("hfilm edl: $detail"); return 1 }
         }
-        out_line("Exported CMX 3600 EDL -> $out_p (${edl.len()} bytes)")
+        out_line("Exported CMX 3600 EDL -> $out_p ($bytes bytes)")
     } else {
         out_line(edl)
     }
@@ -218,10 +210,10 @@ priv fn cli_fcpxml(args: Vec<str>) -> u8 needs { std.sys.Fs, std.sys.Stdio } {
         film_io.IoError { detail } => { std.sys.Stdio.eprintln("hfilm fcpxml: $detail"); return 1 }
     }
     if opt_val(args, "--out") is .Some(out_p) {
-        std.sys.Fs.write(out_p, std.bytes.of_str(xml)) catch {
-            _ => { std.sys.Stdio.eprintln("hfilm fcpxml: cannot write $out_p"); return 1 }
+        let bytes = film_io.write_text_file(out_p, xml) catch {
+            film_io.IoError { detail } => { std.sys.Stdio.eprintln("hfilm fcpxml: $detail"); return 1 }
         }
-        out_line("Exported FCPXML 1.10 -> $out_p (${xml.len()} bytes)")
+        out_line("Exported FCPXML 1.10 -> $out_p ($bytes bytes)")
     } else {
         out_line(xml)
     }
@@ -236,10 +228,10 @@ priv fn cli_otio(args: Vec<str>) -> u8 needs { std.sys.Fs, std.sys.Stdio } {
         film_io.IoError { detail } => { std.sys.Stdio.eprintln("hfilm otio: $detail"); return 1 }
     }
     if opt_val(args, "--out") is .Some(out_p) {
-        std.sys.Fs.write(out_p, std.bytes.of_str(otio)) catch {
-            _ => { std.sys.Stdio.eprintln("hfilm otio: cannot write $out_p"); return 1 }
+        let bytes = film_io.write_text_file(out_p, otio) catch {
+            film_io.IoError { detail } => { std.sys.Stdio.eprintln("hfilm otio: $detail"); return 1 }
         }
-        out_line("Exported OTIO JSON -> $out_p (${otio.len()} bytes)")
+        out_line("Exported OTIO JSON -> $out_p ($bytes bytes)")
     } else {
         out_line(otio)
     }
@@ -247,7 +239,6 @@ priv fn cli_otio(args: Vec<str>) -> u8 needs { std.sys.Fs, std.sys.Stdio } {
 }
 
 priv fn cli_exec(args: Vec<str>) -> u8 needs { std.sys.Fs, std.sys.Stdio } {
-    // Collect positional args after `exec` skipping `--flag val` pairs.
     let pos: Vec<str> = []
     let i: u64 = 1
     while i < args.len() {

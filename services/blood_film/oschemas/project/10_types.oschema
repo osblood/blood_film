@@ -1,0 +1,44 @@
+# blood_film.project — open project handles and lifecycle types
+
+ProjectInfo = {
+  project_id:    str
+  name:          str
+  path:          str  # ""=never saved
+  sequence_name: str
+  width:         u32
+  height:        u32
+  fps:           str
+  duration_tc:   str
+  playhead_tc:   str
+  media_count:   u64
+  video_tracks:  u64
+  audio_tracks:  u64
+  clip_count:    u64
+  marker_count:  u64
+  dirty:         bool
+  can_undo:      bool
+  can_redo:      bool
+}
+
+ProjectCreate = {
+  name?:   str  # ?="Untitled Film"
+  fps?:    str  # 23.976|24|25|29.97|30|50|59.94|60; ?="24"
+  width?:  u32  # ?=1280
+  height?: u32  # ?=720
+  demo?:   bool # seed with built-in multi-track demo cut
+}
+
+ProjectSave = {
+  project_id: str
+  path?:      str # .bfilm or .json; ?=current path
+}
+
+ProjectClose = {
+  project_id: str
+  discard?:   bool # drop unsaved edits
+}
+
+ProjectUndo = {
+  project_id: str
+  redo?:      bool # true=redo, false=undo
+}

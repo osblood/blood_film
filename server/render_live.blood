@@ -1,0 +1,117 @@
+/// Implementation of the `blood_film.render` OSchema domain.
+namespace film_server.render
+
+priv fn fail_render(kind: FailedKind, detail: str) -> rpcbin.Fault {
+    let data = std.json.encode(Failed { kind, detail: .Some(detail.clone()) })
+    rpcbin.declared(0, detail, .Some(data))
+}
+
+priv fn load_session(project_id: str) -> film_engine.Session needs { film_server.Store } fails { rpcbin.Fault } {
+    let .Some(s) = film_server.Store.get(project_id) else {
+        fail fail_render(.NotOpen, "project $project_id is not open")
+    }
+    move s
+}
+
+pub layer RenderApi.Live: RenderApi needs { rpcbin.Caller, film_server.Store, std.sys.Fs } {
+    fn render_frame(request: FrameRenderReq) -> FrameRendered fails { rpcbin.Fault } {
+        let _ = film_server.require_caller()?
+        let s = load_session(request.project_id)?
+        if request.path.trim().is_empty() { fail fail_render(.Invalid, "output path cannot be empty") }
+        let tick = if request.at is .Some(raw) {
+            film_time.parse_time_arg(raw, s.settings().fps) catch {
+                film_time.TimeError { detail } => fail fail_render(.Invalid, detail)
+            }
+        } else { s.playhead() }
+        let fb = film_render.render_frame(s.project, s.seq_idx(), tick, request.width ?? 0u32, request.height ?? 0u32)
+        let w = fb.width
+        let h = fb.height
+        let bytes = film_io.write_frame_file(request.path, fb) catch {
+            film_io.IoError { detail } => fail fail_render(.Io, detail)
+        }
+        let tc = film_time.format_timecode(tick, s.settings().fps, s.settings().drop_frame)
+        film_server.Store.bump_commands()
+        FrameRendered { path: request.path.clone(), width: w, height: h, timecode: move tc, bytes }
+    }
+
+    fn render_audio(request: AudioRenderReq) -> AudioRendered fails { rpcbin.Fault } {
+        let _ = film_server.require_caller()?
+        let s = load_session(request.project_id)?
+        if request.path.trim().is_empty() { fail fail_render(.Invalid, "output path cannot be empty") }
+        if s.project.sequences.len() == 0 { fail fail_render(.Invalid, "project has no sequences") }
+        let si = s.seq_idx()
+        let dur = s.project.sequences[si].duration_ticks()
+        let buf = film_render.mix_audio(s.project, si, 0, if dur > 0 { dur } else { film_time.TICKS_PER_SECOND })
+        let meters = film_render.measure_audio(buf)
+        let sr = buf.sample_rate
+        let frames = buf.frames()
+        let wav = film_render.encode_wav(buf) catch {
+            film_render.RenderError { detail } => fail fail_render(.Render, detail)
+        }
+        film_io.ensure_parent_dir(request.path) catch {
+            film_io.IoError { detail } => fail fail_render(.Io, detail)
+        }
+        let bytes = wav.len()
+        std.sys.Fs.write(request.path, wav) catch {
+            std.sys.IoError { kind, .. } => fail fail_render(.Io, "cannot write ${request.path}: $kind")
+        }
+        film_server.Store.bump_commands()
+        AudioRendered { path: request.path.clone(), sample_rate: sr, frames, peak_db: meters.peak_db.to_f64(), bytes }
+    }
+
+    fn render_sequence(request: SequenceRenderReq) -> SequenceRendered fails { rpcbin.Fault } {
+        let _ = film_server.require_caller()?
+        let s = load_session(request.project_id)?
+        if request.out_dir.trim().is_empty() { fail fail_render(.Invalid, "out_dir cannot be empty") }
+        let count = film_io.render_image_sequence(
+            s.project, s.seq_idx(), request.out_dir,
+            request.width ?? 0u32, request.height ?? 0u32, request.max_frames ?? 0u64
+        ) catch {
+            film_io.IoError { detail } => fail fail_render(.Io, detail)
+        }
+        film_server.Store.bump_commands()
+        SequenceRendered { out_dir: request.out_dir.clone(), frames: count }
+    }
+
+    fn export_interchange(request: InterchangeReq) -> InterchangeOut fails { rpcbin.Fault } {
+        let _ = film_server.require_caller()?
+        let s = load_session(request.project_id)?
+        let content = match request.format {
+            .Edl => film_io.export_edl(s.project, s.seq_idx()) catch { film_io.IoError { detail } => fail fail_render(.Invalid, detail) }
+            .Fcpxml => film_io.export_fcpxml(s.project, s.seq_idx()) catch { film_io.IoError { detail } => fail fail_render(.Invalid, detail) }
+            .Otio => film_io.export_otio_json(s.project, s.seq_idx()) catch { film_io.IoError { detail } => fail fail_render(.Invalid, detail) }
+        }
+        let written_path = ""
+        let bytes = content.len()
+        if request.path is .Some(out_p) && !out_p.trim().is_empty() {
+            bytes = film_io.write_text_file(out_p, content) catch {
+                film_io.IoError { detail } => fail fail_render(.Io, detail)
+            }
+            written_path = out_p.clone()
+        }
+        film_server.Store.bump_commands()
+        InterchangeOut { format: request.format, path: move written_path, bytes, content: move content }
+    }
+
+    fn scopes_measure(request: ScopeReq) -> ScopeMetrics fails { rpcbin.Fault } {
+        let _ = film_server.require_caller()?
+        let s = load_session(request.project_id)?
+        let tick = if request.at is .Some(raw) {
+            film_time.parse_time_arg(raw, s.settings().fps) catch {
+                film_time.TimeError { detail } => fail fail_render(.Invalid, detail)
+            }
+        } else { s.playhead() }
+        let fb = film_render.render_frame(s.project, s.seq_idx(), tick, request.width ?? 160u32, request.height ?? 90u32)
+        let sc = film_render.compute_scopes(fb)
+        let tc = film_time.format_timecode(tick, s.settings().fps, s.settings().drop_frame)
+        ScopeMetrics {
+            timecode: move tc
+            avg_r: sc.avg_r.to_f64()
+            avg_g: sc.avg_g.to_f64()
+            avg_b: sc.avg_b.to_f64()
+            avg_luma: sc.avg_luma.to_f64()
+            peak_luma: sc.peak_luma.to_f64()
+            min_luma: sc.min_luma.to_f64()
+        }
+    }
+}

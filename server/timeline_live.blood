@@ -1,0 +1,419 @@
+/// Implementation of the `blood_film.timeline` OSchema domain.
+namespace film_server.timeline
+
+priv fn fail_tl(kind: FailedKind, detail: str) -> rpcbin.Fault {
+    let data = std.json.encode(Failed { kind, detail: .Some(detail.clone()) })
+    rpcbin.declared(0, detail, .Some(data))
+}
+
+priv fn load_session(project_id: str) -> film_engine.Session needs { film_server.Store } fails { rpcbin.Fault } {
+    let .Some(s) = film_server.Store.get(project_id) else {
+        fail fail_tl(.NotOpen, "project $project_id is not open")
+    }
+    move s
+}
+
+priv fn parse_media_kind(kind: str) -> film_project.MediaKind fails { rpcbin.Fault } {
+    match std.text.ascii_lower_str(kind.trim()) {
+        "bars" | "color_bars" | "colorbars" => .ColorBars
+        "gradient" => .Gradient
+        "solid" | "matte" => .Solid
+        "checker" => .Checker
+        "title" | "graphic" => .Title
+        "image" | "still" | "image_file" => .ImageFile
+        "tone" | "audio_tone" => .AudioTone
+        "wav" | "audio_wav" => .AudioWav
+        other => fail fail_tl(.Invalid, "unknown media kind: $other")
+    }
+}
+
+priv fn parse_time(s: film_engine.Session, text: Option<str>, fallback: i64) -> i64 fails { rpcbin.Fault } {
+    let .Some(raw) = text else { return fallback }
+    film_time.parse_time_arg(raw, s.settings().fps) catch {
+        film_time.TimeError { detail } => fail fail_tl(.Invalid, detail)
+    }
+}
+
+priv fn map_proj_err(e: film_project.ProjectError) -> rpcbin.Fault {
+    let kind = if e.detail.contains("locked") { FailedKind.Locked }
+        else if e.detail.contains("not found") { FailedKind.NotFound }
+        else { FailedKind.Invalid }
+    fail_tl(kind, e.detail)
+}
+
+priv fn media_to_summary(m: film_project.MediaItem, fps: film_time.FrameRate) -> MediaSummary {
+    MediaSummary {
+        media_id: m.id
+        name: m.name.clone()
+        kind: m.kind.label()
+        bin: m.bin.clone()
+        duration_tc: film_time.format_timecode(m.duration_ticks, fps, false)
+        path: m.path.clone()
+    }
+}
+
+priv fn track_to_summary(tr: film_project.Track) -> TrackSummary {
+    TrackSummary {
+        track_id: tr.id
+        name: tr.name.clone()
+        kind: if tr.kind == .Video { "video" } else { "audio" }
+        visible: tr.visible
+        muted: tr.muted
+        solo: tr.solo
+        locked: tr.locked
+        volume_db: tr.volume_db
+        pan: tr.pan
+        clip_count: tr.clips.len()
+    }
+}
+
+priv fn clip_to_summary(c: film_project.Clip, track_name: str, fps: film_time.FrameRate, df: bool) -> ClipSummary {
+    ClipSummary {
+        clip_id: c.id
+        media_id: c.media_id
+        track: track_name.clone()
+        name: c.name.clone()
+        start_tc: film_time.format_timecode(c.start_tick, fps, df)
+        duration_tc: film_time.format_timecode(c.duration_ticks, fps, df)
+        speed: c.speed
+        opacity: c.transform.opacity
+        scale: c.transform.scale
+        transition_in: c.transition_in.kind.label()
+        grade_preset: c.grade.preset.label()
+        grade_active: c.grade.is_active()
+    }
+}
+
+priv fn find_clip_summary(s: film_engine.Session, clip_id: u64) -> ClipSummary fails { rpcbin.Fault } {
+    if s.project.sequences.len() == 0 { fail fail_tl(.NotFound, "sequence missing") }
+    let seq = s.project.sequences[s.seq_idx()].clone()
+    let fps = seq.settings.fps
+    let df = seq.settings.drop_frame
+    for tr in seq.video_tracks {
+        for c in tr.clips {
+            if c.id == clip_id { return clip_to_summary(c, tr.name, fps, df) }
+        }
+    }
+    for tr in seq.audio_tracks {
+        for c in tr.clips {
+            if c.id == clip_id { return clip_to_summary(c, tr.name, fps, df) }
+        }
+    }
+    fail fail_tl(.NotFound, "clip $clip_id not found")
+}
+
+pub layer TimelineApi.Live: TimelineApi needs { rpcbin.Caller, film_server.Store, std.sys.Fs } {
+    fn media_add(request: MediaAdd) -> MediaSummary fails { rpcbin.Fault } {
+        let _ = film_server.require_caller()?
+        let s = load_session(request.project_id)?
+        let kind = parse_media_kind(request.kind)?
+        let fps = s.settings().fps
+        let dur = film_time.ticks_from_seconds(request.seconds ?? 4.0)
+        s.begin_edit("Add Media ${request.name}")
+        let item = film_project.MediaItem {
+            id: 0, name: request.name.clone(), kind, bin: (request.bin ?? "Master").clone()
+            path: (request.path ?? "").clone(), duration_ticks: dur, fps
+            title_text: (request.title ?? request.name.clone()).clone(), subtitle_text: (request.subtitle ?? "").clone()
+            tone_hz: request.tone_hz ?? 440.0
+        }
+        let mid = s.project.add_media(move item)
+        let summary = match s.project.find_media(mid) {
+            .Some(m) => media_to_summary(m, fps)
+            .None => fail fail_tl(.NotFound, "added media missing")
+        }
+        let _ = film_server.Store.put(request.project_id, move s)
+        film_server.Store.bump_commands()
+        move summary
+    }
+
+    fn media_list(project_id: str) -> std.Vec<MediaSummary> fails { rpcbin.Fault } {
+        let _ = film_server.require_caller()?
+        let s = load_session(project_id)?
+        let fps = s.settings().fps
+        let out: std.Vec<MediaSummary> = []
+        for m in s.project.media { out.push(media_to_summary(m, fps)) }
+        move out
+    }
+
+    fn track_add(request: TrackAdd) -> TrackSummary fails { rpcbin.Fault } {
+        let _ = film_server.require_caller()?
+        let s = load_session(request.project_id)?
+        let kind = if std.text.ascii_lower_str(request.kind.trim()) == "audio" { film_project.TrackKind.Audio } else { film_project.TrackKind.Video }
+        s.begin_edit("Add Track ${request.name}")
+        let tid = s.project.add_track(kind, request.name) catch { e => fail map_proj_err(e) }
+        let seq = s.project.sequences[s.seq_idx()].clone()
+        let out: Option<TrackSummary> = .None
+        for tr in seq.video_tracks { if tr.id == tid { out = .Some(track_to_summary(tr)) } }
+        for tr in seq.audio_tracks { if tr.id == tid { out = .Some(track_to_summary(tr)) } }
+        let _ = film_server.Store.put(request.project_id, move s)
+        film_server.Store.bump_commands()
+        let .Some(summary) = out else { fail fail_tl(.NotFound, "track $tid missing") }
+        move summary
+    }
+
+    fn track_set(request: TrackSet) -> TrackSummary fails { rpcbin.Fault } {
+        let _ = film_server.require_caller()?
+        let s = load_session(request.project_id)?
+        let si = s.seq_idx()
+        s.begin_edit("Track ${request.track}")
+        let out: Option<TrackSummary> = .None
+        for i in 0..s.project.sequences[si].video_tracks.len() {
+            if s.project.sequences[si].video_tracks[i].name == request.track {
+                if request.visible is .Some(v) { s.project.sequences[si].video_tracks[i].visible = v }
+                if request.muted is .Some(v) { s.project.sequences[si].video_tracks[i].muted = v }
+                if request.solo is .Some(v) { s.project.sequences[si].video_tracks[i].solo = v }
+                out = .Some(track_to_summary(s.project.sequences[si].video_tracks[i]))
+            }
+        }
+        for i in 0..s.project.sequences[si].audio_tracks.len() {
+            if s.project.sequences[si].audio_tracks[i].name == request.track {
+                if request.muted is .Some(v) { s.project.sequences[si].audio_tracks[i].muted = v }
+                if request.solo is .Some(v) { s.project.sequences[si].audio_tracks[i].solo = v }
+                if request.volume_db is .Some(v) { s.project.sequences[si].audio_tracks[i].volume_db = std.num.clamp(v, -60.0, 12.0) }
+                if request.pan is .Some(v) { s.project.sequences[si].audio_tracks[i].pan = std.num.clamp(v, -1.0, 1.0) }
+                out = .Some(track_to_summary(s.project.sequences[si].audio_tracks[i]))
+            }
+        }
+        let .Some(summary) = out else { fail fail_tl(.NotFound, "track ${request.track} not found") }
+        let _ = film_server.Store.put(request.project_id, move s)
+        film_server.Store.bump_commands()
+        move summary
+    }
+
+    fn track_list(project_id: str) -> std.Vec<TrackSummary> fails { rpcbin.Fault } {
+        let _ = film_server.require_caller()?
+        let s = load_session(project_id)?
+        let out: std.Vec<TrackSummary> = []
+        if s.project.sequences.len() > 0 {
+            let seq = s.project.sequences[s.seq_idx()].clone()
+            for tr in seq.video_tracks { out.push(track_to_summary(tr)) }
+            for tr in seq.audio_tracks { out.push(track_to_summary(tr)) }
+        }
+        move out
+    }
+
+    fn clip_add(request: ClipAdd) -> ClipSummary fails { rpcbin.Fault } {
+        let _ = film_server.require_caller()?
+        let s = load_session(request.project_id)?
+        let start = parse_time(s, request.start, s.playhead())?
+        let dur = if request.duration is .Some(d) {
+            parse_time(s, .Some(d.clone()), 0)?
+        } else { 0 }
+        s.begin_edit("Add Clip")
+        let cid = s.project.add_clip(request.track, request.media_id, start, dur, 0, request.label ?? "blue") catch { e => fail map_proj_err(e) }
+        s.selected_clip_id = .Some(cid)
+        let summary = find_clip_summary(s, cid)?
+        let _ = film_server.Store.put(request.project_id, move s)
+        film_server.Store.bump_commands()
+        move summary
+    }
+
+    fn clip_list(project_id: str) -> std.Vec<ClipSummary> fails { rpcbin.Fault } {
+        let _ = film_server.require_caller()?
+        let s = load_session(project_id)?
+        let out: std.Vec<ClipSummary> = []
+        if s.project.sequences.len() > 0 {
+            let seq = s.project.sequences[s.seq_idx()].clone()
+            let fps = seq.settings.fps
+            let df = seq.settings.drop_frame
+            for tr in seq.video_tracks {
+                for c in tr.clips { out.push(clip_to_summary(c, tr.name, fps, df)) }
+            }
+            for tr in seq.audio_tracks {
+                for c in tr.clips { out.push(clip_to_summary(c, tr.name, fps, df)) }
+            }
+        }
+        move out
+    }
+
+    fn clip_split(request: ClipSplit) -> std.Vec<ClipSummary> fails { rpcbin.Fault } {
+        let _ = film_server.require_caller()?
+        let s = load_session(request.project_id)?
+        let at = parse_time(s, request.at, s.playhead())?
+        s.begin_edit("Razor Split")
+        let created_ids: Vec<u64> = []
+        if request.clip_id is .Some(cid) {
+            let new_id = s.project.split_clip(cid, at) catch { e => fail map_proj_err(e) }
+            created_ids.push(new_id)
+        } else {
+            let ids = s.project.razor_all(at) catch { e => fail map_proj_err(e) }
+            for id in ids { created_ids.push(id) }
+        }
+        let out: std.Vec<ClipSummary> = []
+        for id in created_ids { out.push(find_clip_summary(s, id)?) }
+        let _ = film_server.Store.put(request.project_id, move s)
+        film_server.Store.bump_commands()
+        move out
+    }
+
+    fn clip_trim(request: ClipTrim) -> ClipSummary fails { rpcbin.Fault } {
+        let _ = film_server.require_caller()?
+        let s = load_session(request.project_id)?
+        let start = parse_time(s, .Some(request.start.clone()), 0)?
+        let dur = parse_time(s, .Some(request.duration.clone()), film_time.TICKS_PER_SECOND)?
+        s.begin_edit("Trim Clip")
+        s.project.trim_clip(request.clip_id, start, dur, request.ripple ?? false) catch { e => fail map_proj_err(e) }
+        let summary = find_clip_summary(s, request.clip_id)?
+        let _ = film_server.Store.put(request.project_id, move s)
+        film_server.Store.bump_commands()
+        move summary
+    }
+
+    fn clip_move(request: ClipMove) -> ClipSummary fails { rpcbin.Fault } {
+        let _ = film_server.require_caller()?
+        let s = load_session(request.project_id)?
+        let start = parse_time(s, .Some(request.start.clone()), 0)?
+        s.begin_edit("Move Clip")
+        s.project.move_clip(request.clip_id, start) catch { e => fail map_proj_err(e) }
+        let summary = find_clip_summary(s, request.clip_id)?
+        let _ = film_server.Store.put(request.project_id, move s)
+        film_server.Store.bump_commands()
+        move summary
+    }
+
+    fn clip_remove(request: ClipRemove) -> bool fails { rpcbin.Fault } {
+        let _ = film_server.require_caller()?
+        let s = load_session(request.project_id)?
+        let ripple = request.ripple ?? false
+        s.begin_edit(if ripple { "Ripple Delete" } else { "Delete Clip" })
+        let removed = s.project.remove_clip(request.clip_id, ripple) catch { e => fail map_proj_err(e) }
+        if !removed { fail fail_tl(.NotFound, "clip ${request.clip_id} not found") }
+        let _ = film_server.Store.put(request.project_id, move s)
+        film_server.Store.bump_commands()
+        true
+    }
+
+    fn transition_set(request: TransitionSet) -> ClipSummary fails { rpcbin.Fault } {
+        let _ = film_server.require_caller()?
+        let s = load_session(request.project_id)?
+        let kind = film_project.TransitionKind.parse(request.kind) catch { e => fail map_proj_err(e) }
+        let .Some(clip) = s.project.find_clip(request.clip_id) else {
+            fail fail_tl(.NotFound, "clip ${request.clip_id} not found")
+        }
+        let dur = s.settings().fps.tick_of(request.frames ?? 12)
+        s.begin_edit("Set Transition")
+        if (request.side ?? "in") == "out" {
+            clip.transition_out = film_project.ClipTransition { kind, duration_ticks: dur }
+        } else {
+            clip.transition_in = film_project.ClipTransition { kind, duration_ticks: dur }
+        }
+        let _ = s.project.update_clip(move clip) catch { e => fail map_proj_err(e) }
+        let summary = find_clip_summary(s, request.clip_id)?
+        let _ = film_server.Store.put(request.project_id, move s)
+        film_server.Store.bump_commands()
+        move summary
+    }
+
+    fn color_grade(request: ColorGradeSet) -> ClipSummary fails { rpcbin.Fault } {
+        let _ = film_server.require_caller()?
+        let s = load_session(request.project_id)?
+        let .Some(clip) = s.project.find_clip(request.clip_id) else {
+            fail fail_tl(.NotFound, "clip ${request.clip_id} not found")
+        }
+        s.begin_edit("Color Grade")
+        clip.grade.enabled = true
+        if request.exposure is .Some(v) { clip.grade.exposure = std.num.clamp(v, -4.0, 4.0) }
+        if request.contrast is .Some(v) { clip.grade.contrast = std.num.clamp(v, 0.2, 2.0) }
+        if request.saturation is .Some(v) { clip.grade.saturation = std.num.clamp(v, 0.0, 2.5) }
+        if request.temperature is .Some(v) { clip.grade.temperature = std.num.clamp(v, 2000.0, 12000.0) }
+        if request.tint is .Some(v) { clip.grade.tint = std.num.clamp(v, -1.0, 1.0) }
+        if request.vibrance is .Some(v) { clip.grade.vibrance = std.num.clamp(v, -1.0, 1.0) }
+        if request.lift is .Some(v) {
+            let c = std.num.clamp(v, -0.5, 0.5)
+            clip.grade.lift_r = c; clip.grade.lift_g = c; clip.grade.lift_b = c
+        }
+        if request.gamma is .Some(v) {
+            let c = std.num.clamp(v, 0.2, 3.0)
+            clip.grade.gamma_r = c; clip.grade.gamma_g = c; clip.grade.gamma_b = c
+        }
+        if request.gain is .Some(v) {
+            let c = std.num.clamp(v, 0.2, 3.0)
+            clip.grade.gain_r = c; clip.grade.gain_g = c; clip.grade.gain_b = c
+        }
+        let _ = s.project.update_clip(move clip) catch { e => fail map_proj_err(e) }
+        let summary = find_clip_summary(s, request.clip_id)?
+        let _ = film_server.Store.put(request.project_id, move s)
+        film_server.Store.bump_commands()
+        move summary
+    }
+
+    fn color_preset(request: ColorPresetSet) -> ClipSummary fails { rpcbin.Fault } {
+        let _ = film_server.require_caller()?
+        let s = load_session(request.project_id)?
+        let preset = film_project.ColorPreset.parse(request.preset) catch { e => fail map_proj_err(e) }
+        let .Some(clip) = s.project.find_clip(request.clip_id) else {
+            fail fail_tl(.NotFound, "clip ${request.clip_id} not found")
+        }
+        s.begin_edit("Color Preset ${preset.label()}")
+        clip.grade = film_project.ColorGrade.from_preset(preset)
+        let _ = s.project.update_clip(move clip) catch { e => fail map_proj_err(e) }
+        let summary = find_clip_summary(s, request.clip_id)?
+        let _ = film_server.Store.put(request.project_id, move s)
+        film_server.Store.bump_commands()
+        move summary
+    }
+
+    fn keyframe_set(request: KeyframeSet) -> ClipSummary fails { rpcbin.Fault } {
+        let _ = film_server.require_caller()?
+        let s = load_session(request.project_id)?
+        let .Some(clip) = s.project.find_clip(request.clip_id) else {
+            fail fail_tl(.NotFound, "clip ${request.clip_id} not found")
+        }
+        let at = parse_time(s, .Some(request.at.clone()), 0)?
+        s.begin_edit("Set Keyframe ${request.param}")
+        match request.param {
+            "opacity" => clip.transform.opacity_keys.set(at, std.num.clamp(request.value, 0.0, 1.0), .Linear)
+            "scale" => clip.transform.scale_keys.set(at, std.num.clamp(request.value, 0.05, 8.0), .Linear)
+            "volume_db" => clip.audio.volume_keys.set(at, std.num.clamp(request.value, -60.0, 18.0), .Linear)
+            other => fail fail_tl(.Invalid, "unsupported keyframe param: $other")
+        }
+        let _ = s.project.update_clip(move clip) catch { e => fail map_proj_err(e) }
+        let summary = find_clip_summary(s, request.clip_id)?
+        let _ = film_server.Store.put(request.project_id, move s)
+        film_server.Store.bump_commands()
+        move summary
+    }
+
+    fn marker_add(request: MarkerAdd) -> u64 fails { rpcbin.Fault } {
+        let _ = film_server.require_caller()?
+        let s = load_session(request.project_id)?
+        let at = parse_time(s, request.at, s.playhead())?
+        s.begin_edit("Add Marker ${request.name}")
+        let mid = s.project.add_marker(at, request.name, request.comment ?? "", request.color ?? "green") catch { e => fail map_proj_err(e) }
+        let _ = film_server.Store.put(request.project_id, move s)
+        film_server.Store.bump_commands()
+        mid
+    }
+
+    fn transport_seek(request: SeekSet) -> str fails { rpcbin.Fault } {
+        let _ = film_server.require_caller()?
+        let s = load_session(request.project_id)?
+        let at = std.num.max(0i64, parse_time(s, .Some(request.at.clone()), 0)?)
+        let si = s.seq_idx()
+        if s.project.sequences.len() > 0 { s.project.sequences[si].playhead_tick = at }
+        let tc = film_time.format_timecode(at, s.settings().fps, s.settings().drop_frame)
+        let _ = film_server.Store.put(request.project_id, move s)
+        film_server.Store.bump_commands()
+        move tc
+    }
+
+    fn command_exec(request: CommandRun) -> CommandResult fails { rpcbin.Fault } {
+        let _ = film_server.require_caller()?
+        let s = load_session(request.project_id)?
+        let output = s.execute(request.command, request.params_json) catch {
+            film_engine.EngineError { detail } => fail fail_tl(.Invalid, detail)
+        }
+        let _ = film_server.Store.put(request.project_id, move s)
+        film_server.Store.bump_commands()
+        CommandResult { command: request.command.clone(), output: move output }
+    }
+
+    fn command_list() -> std.Vec<CommandInfo> fails { rpcbin.Fault } {
+        let _ = film_server.require_caller()?
+        let out: std.Vec<CommandInfo> = []
+        for c in film_engine.list_commands() {
+            out.push(CommandInfo { id: c.id.clone(), category: c.category.clone(), summary: c.summary.clone(), params: c.params.clone() })
+        }
+        move out
+    }
+}

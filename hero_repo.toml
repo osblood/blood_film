@@ -2,13 +2,11 @@
 
 name              = "blood_film"
 display           = "Blood Film"
-description       = "Native non-linear video editor in Blood (port of FilmCraft) with PoraUI desktop studio, CLI, exact tick timing, color grading, audio mixing, and EDL/FCPXML/OTIO interchange."
+description       = "Native non-linear video editor in Blood (port of FilmCraft) with headless OSchema binary RPC backend (hfilm), PoraUI desktop studio (hfilm_ui), exact tick timing, color grading, audio mixing, and EDL/FCPXML/OTIO interchange."
 status            = "construction"
 forge_org         = "blood_code"
 forge_repo        = "blood_film"
 forge_repo_branch = "development"
-
-services = []
 
 [[content]]
 name         = "blood_film_docs"
@@ -23,7 +21,26 @@ dependencies = []
 name         = "blood_film_manual"
 path         = "docs/blood_film_manual"
 display      = "Blood Film Manual"
-description  = "Engineering and user manual for Blood Film (hfilm)."
+description  = "Engineering and user manual for Blood Film (hfilm & hfilm_ui)."
 status       = "ok"
 content_type = "hero_doc"
 dependencies = []
+
+[[services]]
+name           = "blood_film"
+path           = "services/blood_film"
+display        = "Blood Film"
+description    = "Headless non-linear video editor binary RPC service (project, timeline, render, and system domains)."
+version        = "0.1.0"
+status         = "construction"
+prefix         = ""
+purpose        = ["rpc", "cli"]
+implementation = "other"
+sockets        = []
+dioxuswidgets  = []
+dependencies   = []
+
+[[services.binaries]]
+name        = "hfilm"
+server_args = ["--server"]
+description = "Headless OSchema binary RPC backend (--server) and CLI."

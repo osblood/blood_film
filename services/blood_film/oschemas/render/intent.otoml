@@ -1,0 +1,40 @@
+O:
+format  = "hero.intent/1"
+level   = "domain"
+module  = "blood_film"
+domain  = "render"
+summary = "Render frames (PNG/JPEG/BMP/FFV1), image sequences, stereo WAV mixes, EDL/FCPXML/OTIO interchange, and video scopes."
+
+purposes = [
+  "render a single video frame to PNG or FFV1",
+  "render the timeline to a PNG image sequence",
+  "mix all audio tracks to a stereo WAV file",
+  "export the sequence as CMX 3600 EDL",
+  "export the timeline to FCPXML or OTIO JSON",
+  "measure RGB and luma scopes at a timecode",
+]
+
+[[method]]
+name    = "render_frame"
+summary = "Composite and encode a single frame to PNG, JPEG, BMP, or lossless FFV1."
+purposes = ["render frame at 00:00:03:00 to PNG", "export a lossless FFV1 frame from the timeline"]
+
+[[method]]
+name    = "render_audio"
+summary = "Mix all active audio tracks and write a 16-bit stereo WAV file."
+purposes = ["mix timeline audio tracks to a WAV file", "export stereo soundtrack WAV from Blood Film"]
+
+[[method]]
+name    = "render_sequence"
+summary = "Render a numbered PNG image sequence to a directory."
+purposes = ["render timeline frames as a PNG image sequence", "export frames of a film cut to a folder"]
+
+[[method]]
+name    = "export_interchange"
+summary = "Export the active sequence as CMX 3600 EDL, FCPXML 1.10, or OpenTimelineIO JSON."
+purposes = ["export the timeline as CMX 3600 EDL", "export sequence to FCPXML or OpenTimelineIO"]
+
+[[method]]
+name    = "scopes_measure"
+summary = "Measure average RGB, average luma, peak luma, and minimum luma of a composited frame."
+purposes = ["measure video luma scopes at the playhead", "check RGB averages and peak luma of a graded shot"]

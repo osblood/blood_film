@@ -1,7 +1,8 @@
 Workspace {
     toolchain: "0.0.28"
     members: [
-        "app",
+        "server",
+        "ui",
         // Our own libraries: lib.own names them, and they are tracked in Git here.
         "lib/film_time",
         "lib/film_project",

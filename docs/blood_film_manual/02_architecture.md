@@ -6,7 +6,8 @@ Blood Film follows a strict layered workspace layout where every reusable editin
 
 ```text
 +-------------------------------------------------------------------+
-| app/ (hfilm)   PoraUI GPU Window + Headless CLI + Scene Capture   |
+| server/ (hfilm)   Headless OSchema RPC Backend + CLI (Zero GUI)   |
+| ui/ (hfilm_ui)    PoraUI GPU Desktop Studio + --snap + --debug    |
 +-------------------------------------------------------------------+
 | lib/film_engine   Session, JSON Command Registry, JSONL Runner    |
 +-------------------------------------------------------------------+
@@ -19,7 +20,7 @@ Blood Film follows a strict layered workspace layout where every reusable editin
 | lib/film_time     Exact Ticks, FrameRate, SMPTE Timecode, Curves  |
 +-------------------------------------------------------------------+
 | Blood First-Party: timeline | color | image | audio | ffv1 | zip  |
-| Shared Hero Libs:  poraui.* | ui_debug | command_line | rpcbin    |
+| Shared Hero Libs:  rpcbin | command_line | poraui.* | ui_debug    |
 +-------------------------------------------------------------------+
 ```
 
@@ -31,8 +32,9 @@ Blood Film follows a strict layered workspace layout where every reusable editin
 | `film_project` | `lib/film_project` | `film_time`, `color` | Document model (`Project`, `Sequence`, `Track`, `Clip`, `MediaItem`, `ColorGrade`, `Transform`, `AudioParams`, `Marker`), edit algebra, validation, `History`, and `Project.demo()` |
 | `film_render` | `lib/film_render` | `film_time`, `film_project`, `color`, `image`, `audio`, `ffv1` | Procedural generators, 5x7 bitmap title cards, still image decoding, linear-light color grading, transitions, 64-column luma scopes, stereo audio mixer, and PNG/JPEG/BMP/FFV1/WAV encoders |
 | `film_io` | `lib/film_io` | `film_time`, `film_project`, `film_render`, `zip` | `.bfilm` ZIP/JSON persistence, CMX 3600 EDL export & import, FCPXML 1.10 export, OTIO JSON export, image-sequence & WAV writers |
-| `film_engine` | `lib/film_engine` | `film_time`, `film_project`, `film_render`, `film_io` | Unified `Session`, 30+ typed JSON commands (`Session.execute`), and JSONL script runner (`Session.run_script`) |
-| `hfilm` | `app/` | `film_*`, `ui`, `poraui.*`, `ui_debug`, `command_line`, `rpcbin` | Single native binary combining the PoraUI GPU NLE window, headless CLI subcommands, `--scene`/`--snap` capture, and `--debug` live automation |
+| `film_engine` | `lib/film_engine` | `film_time`, `film_project`, `film_render`, `film_io` | Unified `Session`, 31 typed JSON commands (`Session.execute`), and JSONL script runner (`Session.run_script`) |
+| `film_server` | `server/` | `film_*`, `rpcbin`, `command_line` | Headless `hfilm` binary: OSchema RPC server (`--server`), Hero service lifecycle commands, and full headless CLI — zero UI/GPU dependencies |
+| `hfilm_ui` | `ui/` | `film_*`, `ui`, `poraui.*`, `ui_debug`, `command_line`, `rpcbin` | Native GPU PoraUI desktop studio binary (`hfilm_ui`) with `--scene`/`--snap` capture and `--debug` live window hook |
 
 ## Design Principles
 

@@ -1,0 +1,15 @@
+/// `hfilm`: headless OSchema binary RPC backend and CLI for Blood Film (zero UI/GPU dependencies).
+Package {
+    name: "film_server"
+    entry: "film_server.main"
+    ffi: Ffi { symbols: ["hero_carried_*"], common: Link { c_sources: ["gen/carried.c"], include_dirs: ["gen"] } }
+    deps: [
+        Dep { name: "film_time", source: .Path { path: "../lib/film_time" } }
+        Dep { name: "film_project", source: .Path { path: "../lib/film_project" } }
+        Dep { name: "film_render", source: .Path { path: "../lib/film_render" } }
+        Dep { name: "film_io", source: .Path { path: "../lib/film_io" } }
+        Dep { name: "film_engine", source: .Path { path: "../lib/film_engine" } }
+        Dep { name: "rpcbin" }
+        Dep { name: "command_line" }
+    ]
+}

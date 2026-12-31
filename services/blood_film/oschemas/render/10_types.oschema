@@ -1,0 +1,75 @@
+# blood_film.render — frame, image sequence, audio WAV, interchange, and scope types
+
+FrameRenderReq = {
+  project_id: str
+  path:       str  # output .png, .jpg, .bmp, or .ffv1 path
+  at?:        str  # SMPTE TC, frames, or seconds; ?=playhead
+  width?:     u32  # ?=sequence width
+  height?:    u32  # ?=sequence height
+}
+
+FrameRendered = {
+  path:        str
+  width:       u32
+  height:      u32
+  timecode:    str
+  bytes:       u64
+}
+
+AudioRenderReq = {
+  project_id: str
+  path:       str # output 16-bit stereo .wav path
+}
+
+AudioRendered = {
+  path:        str
+  sample_rate: u32
+  frames:      u64
+  peak_db:     f64
+  bytes:       u64
+}
+
+SequenceRenderReq = {
+  project_id:  str
+  out_dir:     str  # output directory for frame_000000.png...
+  width?:      u32  # ?=sequence width
+  height?:     u32  # ?=sequence height
+  max_frames?: u64  # 0=all frames
+}
+
+SequenceRendered = {
+  out_dir: str
+  frames:  u64
+}
+
+InterchangeFormat = "edl" | "fcpxml" | "otio"
+
+InterchangeReq = {
+  project_id: str
+  format:     InterchangeFormat
+  path?:      str # write to disk when provided
+}
+
+InterchangeOut = {
+  format:  InterchangeFormat
+  path:    str # "" when returned inline only
+  bytes:   u64
+  content: str # serialized EDL, FCPXML, or OTIO text
+}
+
+ScopeReq = {
+  project_id: str
+  at?:        str # ?=playhead
+  width?:     u32 # ?=160
+  height?:    u32 # ?=90
+}
+
+ScopeMetrics = {
+  timecode:  str
+  avg_r:     f64
+  avg_g:     f64
+  avg_b:     f64
+  avg_luma:  f64
+  peak_luma: f64
+  min_luma:  f64
+}

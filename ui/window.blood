@@ -1,6 +1,6 @@
 /// PoraUI desktop NLE studio layout: Header bar, Media Bin, Program Monitor,
 /// Edit/Color/Audio/Export Inspectors, and Multi-Track Timeline.
-namespace hfilm
+namespace hfilm_ui
 
 priv fn clip_bg(color_name: str, selected: bool, dark: bool) -> ui.Color {
     let base = match color_name {

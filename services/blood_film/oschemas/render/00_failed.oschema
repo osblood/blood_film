@@ -1,0 +1,9 @@
+# blood_film.render — why a render or export call failed
+
+# not_open=unknown project_id | io=output write failed | invalid=bad timecode or format | render=encoder failure
+FailedKind = "not_open" | "io" | "invalid" | "render"
+
+Failed = {
+  kind:    FailedKind
+  detail?: str
+}
