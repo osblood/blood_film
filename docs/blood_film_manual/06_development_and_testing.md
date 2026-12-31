@@ -14,7 +14,7 @@ Blood Film verifies correctness at four levels: pure library unit tests, OSchema
 | `make test-app` | `blood test --guard ui` | Runs all 17 hostless `poraui.scene.Harness` UI workflow tests |
 | `make build` / `make release` | `blood build film_server.main -o target/hfilm` | Builds the zero-GUI headless RPC backend & CLI (`target/hfilm`) |
 | `make ui` | `build_window.py hfilm_ui.main target/hfilm_ui` | Builds the native GPU PoraUI desktop window (`target/hfilm_ui`) |
-| `make install` | Atomic install of both `hfilm` and `hfilm_ui` | Installs both programs into `~/hero/bin` |
+| `make install` | Atomic install of both `hfilm` and `hfilm_ui` | Installs both apps into `~/hero/bin` |
 | `make run` | `install`, restarts `hfilm`, opens `hfilm_ui` | One-command build, restart, and launch of the desktop studio |
 | `make snap` | `hfilm_ui --scene <name> --theme <dark\|light> --size 1280x820 --snap ...` | Captures and validates 15 GPU-textured Dark + Light PNG scenes in `target/snaps/` |
 | `make docs-check` / `make docs-build` | `hdocs check` and `hdocs build --strict` | Validates manual structure, embedded images, and strict PDF/ebook generation |

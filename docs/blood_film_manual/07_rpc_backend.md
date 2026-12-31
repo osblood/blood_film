@@ -2,7 +2,7 @@
 
 Blood Film separates its headless editing backend (`hfilm`, built from `server/`) from its native GPU desktop studio (`hfilm_ui`, built from `ui/`). The headless binary links zero X11, Wayland, Vulkan, or EGL libraries and serves all editing, color grading, audio mixing, and rendering operations over Hero's binary RPC socket (`rpc_bin.sock`).
 
-## Two-Program Split
+## Two-App Split
 
 | Binary & Package | Dependencies | Role |
 |---|---|---|
