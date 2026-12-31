@@ -47,7 +47,7 @@ test "color workspace applies look presets and updates full-res preview pixels" 
     assert h.speak("page/shell/workspace/color_pane/cp_head/insp_title").contains("Lumetri Color")
 
     let px_before = h.model.preview.pixel_at(240, 135)
-    assert h.click("page/shell/workspace/color_pane/insp_body/looks_row1/look_noir")
+    assert h.click("page/shell/workspace/color_pane/insp_body/sec_cre_body/looks_row1/look_noir")
     h.redraw()
     assert h.model.active_clip() is .Some(c) && c.grade.preset == .NoirMono
     let px_after = h.model.preview.pixel_at(240, 135)
@@ -112,4 +112,44 @@ test "export modal queues export and opens command palette" {
     assert h.click("page/shell/header/palette_btn")
     let _ = h.settle(30)
     assert h.model.palette.overlay.open
+}
+
+test "three-point insert, lift, extract, and shortcuts modal work end-to-end" {
+    let h = open_scene("timeline", true)
+    let before = h.model.session.project.sequences[0].clip_count()
+    assert h.click("page/shell/workspace/mid_pane/mp_body/src_bar/src_insert")
+    h.redraw()
+    assert h.model.session.project.sequences[0].clip_count() > before
+
+    assert h.click("page/shell/header/keys_btn")
+    let _ = h.settle(30)
+    assert h.model.active_modal == .Shortcuts
+    assert h.speak("page/modal_shortcuts/place/panel/cols/c1/h1").contains("Three-Point")
+    assert h.click("page/modal_shortcuts/place/panel/actions/done")
+    let _ = h.settle(30)
+    assert h.model.active_modal == .None
+}
+
+test "effects workspace switches blend modes, keyframes, and adds captions" {
+    let h = open_scene("effects", true)
+    assert h.click("page/shell/workspace/mid_pane/mp_body/ec_scroll/bm_row/bm_scr")
+    h.redraw()
+    assert h.model.active_clip() is .Some(c) && c.transform.blend_mode == .Screen
+
+    let cap_before = h.model.session.project.sequences[0].captions.len()
+    assert h.click("page/shell/workspace/left_pane/lp_body/txt_scroll/cap_card/cap_add_row/cap_add")
+    h.redraw()
+    assert h.model.session.project.sequences[0].captions.len() == cap_before + 1
+}
+
+test "audio workspace normalizes mix and switches track automation and DSP" {
+    let h = open_scene("audio_mix", true)
+    assert h.click("page/shell/workspace/mid_pane/mp_body/am_scroll/master_bus/mb_head/norm_btn")
+    h.redraw()
+    assert h.click("page/shell/workspace/mid_pane/mp_body/am_scroll/atrack_0/auto_row/am_t")
+    h.redraw()
+    assert h.model.session.project.sequences[0].audio_tracks[0].automation == .Touch
+    assert h.click("page/shell/workspace/mid_pane/mp_body/am_scroll/atrack_0/dsp_rack/eq_en")
+    h.redraw()
+    assert h.model.session.project.sequences[0].audio_tracks[0].dsp.eq_enabled
 }

@@ -134,6 +134,8 @@ pub enum ColorPreset {
     TealOrange
     VintageFade
     VividPop
+    BleachBypass
+    CinemaTeal
 }
 
 pub fn ColorPreset.label(p: ColorPreset) -> str {
@@ -144,6 +146,8 @@ pub fn ColorPreset.label(p: ColorPreset) -> str {
         .TealOrange => "Teal & Orange"
         .VintageFade => "Vintage Fade"
         .VividPop => "Vivid Pop"
+        .BleachBypass => "Bleach Bypass"
+        .CinemaTeal => "Cinema Teal"
     }
 }
 
@@ -155,6 +159,8 @@ pub fn ColorPreset.parse(name: str) -> ColorPreset fails { ProjectError } {
         "teal_orange" | "TealOrange" => .TealOrange
         "vintage" | "vintage_fade" | "VintageFade" => .VintageFade
         "vivid" | "vivid_pop" | "VividPop" => .VividPop
+        "bleach" | "bleach_bypass" | "BleachBypass" => .BleachBypass
+        "cinema" | "cinema_teal" | "CinemaTeal" => .CinemaTeal
         other => fail ProjectError { detail: "unknown color preset: $other" }
     }
 }
@@ -199,8 +205,38 @@ pub struct ColorGrade {
     pub lut_cube: str = ""
     /// Blend intensity for `lut_cube` (`0.0..1.0`).
     pub lut_intensity: f64 = 1.0
-    /// Edge vignette darkening (`0.0..1.0`).
+    /// Per-section Lumetri switches.
+    pub basic_enabled: bool = true
+    pub creative_enabled: bool = true
+    pub curves_enabled: bool = false
+    pub wheels_enabled: bool = true
+    pub hsl_enabled: bool = false
+    pub vignette_enabled: bool = false
+    /// Basic Correction tonal controls (`-1.0..+1.0`).
+    pub highlights: f64 = 0.0
+    pub shadows: f64 = 0.0
+    pub whites: f64 = 0.0
+    pub blacks: f64 = 0.0
+    /// Creative section intensity (`0.0..1.0`) and faded film matte (`0.0..1.0`).
+    pub look_intensity: f64 = 1.0
+    pub faded_film: f64 = 0.0
+    /// RGB Tone Curve control knots (0..1 range: shadow lift, midtone bend, highlight gain).
+    pub curve_lift: f64 = 0.0
+    pub curve_mid: f64 = 0.5
+    pub curve_gain: f64 = 1.0
+    /// HSL Secondary key & correction.
+    pub hsl_hue_center: f64 = 35.0
+    pub hsl_hue_range: f64 = 45.0
+    pub hsl_sat_min: f64 = 0.15
+    pub hsl_luma_min: f64 = 0.10
+    pub hsl_show_matte: bool = false
+    pub hsl_shift_hue: f64 = 0.0
+    pub hsl_shift_sat: f64 = 1.0
+    /// Edge vignette darkening (`0.0..1.0`) + geometry.
     pub vignette: f64 = 0.0
+    pub vignette_midpoint: f64 = 0.5
+    pub vignette_roundness: f64 = 0.0
+    pub vignette_feather: f64 = 0.5
     /// Spatial box blur strength (`0.0..4.0` px).
     pub blur: f64 = 0.0
     /// Unsharp mask clarity (`0.0..1.0`).
@@ -230,11 +266,18 @@ pub fn ColorGrade.from_preset(preset: ColorPreset) -> ColorGrade {
             lift_r: -0.04, lift_g: 0.02, lift_b: 0.06, gain_r: 1.14, gain_g: 1.01, gain_b: 0.88
         }
         .VintageFade => ColorGrade {
-            preset: .VintageFade, exposure: 0.1, contrast: 0.88, temperature: 5900.0, saturation: 0.78
+            preset: .VintageFade, exposure: 0.1, contrast: 0.88, temperature: 5900.0, saturation: 0.78, faded_film: 0.22
             lift_r: 0.06, lift_g: 0.05, lift_b: 0.04, gamma_r: 1.04, gamma_g: 1.0, gamma_b: 0.94
         }
         .VividPop => ColorGrade {
             preset: .VividPop, exposure: 0.2, contrast: 1.22, saturation: 1.35, vibrance: 0.25
+        }
+        .BleachBypass => ColorGrade {
+            preset: .BleachBypass, exposure: 0.05, contrast: 1.42, saturation: 0.42, highlights: 0.15, shadows: -0.18
+        }
+        .CinemaTeal => ColorGrade {
+            preset: .CinemaTeal, exposure: -0.05, contrast: 1.16, temperature: 7200.0, saturation: 0.96
+            lift_r: -0.03, lift_g: 0.03, lift_b: 0.05, gain_r: 0.96, gain_g: 1.03, gain_b: 1.08
         }
     }
 }
@@ -249,18 +292,45 @@ pub fn ColorGrade.is_active(g: ColorGrade) -> bool {
         || std.f64.abs(g.tint) > 0.0001
         || std.f64.abs(g.saturation - 1.0) > 0.0001
         || std.f64.abs(g.vibrance) > 0.0001
+        || std.f64.abs(g.highlights) > 0.001
+        || std.f64.abs(g.shadows) > 0.001
+        || std.f64.abs(g.whites) > 0.001
+        || std.f64.abs(g.blacks) > 0.001
+        || g.faded_film > 0.001
+        || (g.curves_enabled && (std.f64.abs(g.curve_lift) > 0.001 || std.f64.abs(g.curve_mid - 0.5) > 0.001 || std.f64.abs(g.curve_gain - 1.0) > 0.001))
         || std.f64.abs(g.lift_r) > 0.0001 || std.f64.abs(g.lift_g) > 0.0001 || std.f64.abs(g.lift_b) > 0.0001
         || std.f64.abs(g.gamma_r - 1.0) > 0.0001 || std.f64.abs(g.gamma_g - 1.0) > 0.0001 || std.f64.abs(g.gamma_b - 1.0) > 0.0001
         || std.f64.abs(g.gain_r - 1.0) > 0.0001 || std.f64.abs(g.gain_g - 1.0) > 0.0001 || std.f64.abs(g.gain_b - 1.0) > 0.0001
         || g.curve.len() >= 2
         || !g.lut_cube.is_empty()
-        || g.vignette > 0.001
+        || g.hsl_enabled
+        || (g.vignette > 0.001)
         || g.blur > 0.01
         || g.sharpen > 0.001
         || g.chroma_key
 }
 
-/// Spatial transform and opacity with optional keyframe tracks (ticks relative to clip start).
+/// Compositing blend mode for video clips.
+@derive(Copy, Eq, std.Json)
+pub enum BlendMode {
+    Normal
+    Multiply
+    Screen
+    Overlay
+    Add
+}
+
+pub fn BlendMode.label(b: BlendMode) -> str {
+    match b {
+        .Normal => "Normal"
+        .Multiply => "Multiply"
+        .Screen => "Screen"
+        .Overlay => "Overlay"
+        .Add => "Add"
+    }
+}
+
+/// Spatial transform, crop, blend mode, and opacity with optional keyframe tracks.
 @derive(std.Json)
 pub struct Transform {
     /// Horizontal offset normalized to frame width (`-1.0..+1.0`, `0.0` centered).
@@ -273,10 +343,18 @@ pub struct Transform {
     pub rotation_deg: f64 = 0.0
     /// Opacity (`0.0..1.0`).
     pub opacity: f64 = 1.0
+    /// Compositing blend mode.
+    pub blend_mode: BlendMode = .Normal
+    /// Edge crop percentages (`0.0..0.45`).
+    pub crop_top: f64 = 0.0
+    pub crop_bottom: f64 = 0.0
+    pub crop_left: f64 = 0.0
+    pub crop_right: f64 = 0.0
     pub opacity_keys: film_time.KeyTrack = film_time.KeyTrack {}
     pub scale_keys: film_time.KeyTrack = film_time.KeyTrack {}
     pub pos_x_keys: film_time.KeyTrack = film_time.KeyTrack {}
     pub pos_y_keys: film_time.KeyTrack = film_time.KeyTrack {}
+    pub rotation_keys: film_time.KeyTrack = film_time.KeyTrack {}
 }
 
 pub fn Transform.opacity_at(tr: Transform, local_tick: i64) -> f64 {
@@ -293,6 +371,10 @@ pub fn Transform.pos_x_at(tr: Transform, local_tick: i64) -> f64 {
 
 pub fn Transform.pos_y_at(tr: Transform, local_tick: i64) -> f64 {
     tr.pos_y_keys.evaluate(local_tick, tr.pos_y)
+}
+
+pub fn Transform.rotation_at(tr: Transform, local_tick: i64) -> f64 {
+    tr.rotation_keys.evaluate(local_tick, tr.rotation_deg)
 }
 
 /// Per-clip audio gain, pan, and volume keyframes.
@@ -338,6 +420,52 @@ pub enum TrackKind {
     Audio
 }
 
+/// Audio automation recording mode for a track.
+@derive(Copy, Eq, std.Json)
+pub enum AutomationMode {
+    Read
+    Latch
+    Touch
+    Write
+}
+
+pub fn AutomationMode.label(m: AutomationMode) -> str {
+    match m {
+        .Read => "Read"
+        .Latch => "Latch"
+        .Touch => "Touch"
+        .Write => "Write"
+    }
+}
+
+/// Per-track DSP effects rack (3-band EQ, High-Pass, Compressor, True-Peak Limiter, Reverb, Delay).
+@derive(std.Json)
+pub struct TrackDsp {
+    pub eq_enabled: bool = false
+    pub eq_low_db: f64 = 0.0
+    pub eq_mid_db: f64 = 0.0
+    pub eq_high_db: f64 = 0.0
+    pub high_pass_hz: f64 = 0.0
+    pub comp_enabled: bool = false
+    pub comp_threshold_db: f64 = -14.0
+    pub comp_ratio: f64 = 3.0
+    pub limiter_enabled: bool = true
+    pub reverb_enabled: bool = false
+    pub reverb_mix: f64 = 0.2
+    pub delay_enabled: bool = false
+    pub delay_ms: f64 = 180.0
+    pub const_power_xfade: bool = true
+}
+
+/// A timed subtitle / caption cue on the sequence caption track.
+@derive(std.Json)
+pub struct CaptionCue {
+    pub id: u64
+    pub start_tick: i64 = 0
+    pub end_tick: i64 = DEFAULT_CLIP_TICKS
+    pub text: str = ""
+}
+
 /// A single timeline track containing sorted, non-overlapping clips.
 @derive(std.Json)
 pub struct Track {
@@ -350,6 +478,8 @@ pub struct Track {
     pub locked: bool = false
     pub volume_db: f64 = 0.0
     pub pan: f64 = 0.0
+    pub automation: AutomationMode = .Read
+    pub dsp: TrackDsp = TrackDsp {}
     pub clips: Vec<Clip> = []
 }
 
@@ -387,6 +517,8 @@ pub struct Sequence {
     pub video_tracks: Vec<Track> = []
     pub audio_tracks: Vec<Track> = []
     pub markers: Vec<Marker> = []
+    pub captions: Vec<CaptionCue> = []
+    pub burn_captions: bool = false
 }
 
 /// Root Blood Film project document.

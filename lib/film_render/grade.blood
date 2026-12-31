@@ -53,44 +53,97 @@ pub fn grade_rgb_linear(g: film_project.ColorGrade, rgb: color.Rgb) -> color.Rgb
     apply_compiled(cg, rgb)
 }
 
+priv fn eval_quad_curve(x: f32, cl: f32, cm: f32, cg: f32) -> f32 {
+    let u = std.f32.clamp(x, 0.0, 1.0)
+    let inv = 1.0 - u
+    std.f32.clamp(inv * inv * cl + 2.0 * inv * u * cm + u * u * cg, 0.0, 1.0)
+}
+
 priv fn apply_compiled(cg: CompiledGrade, rgb_in: color.Rgb) -> color.Rgb {
     if !cg.grade.is_active() { return rgb_in }
+    let g = cg.grade
     let c = rgb_in
-    if std.f64.abs(cg.grade.exposure) > 0.0001 {
-        c = color.exposure(c, cg.grade.exposure.to_f32())
+    if g.basic_enabled {
+        if std.f64.abs(g.exposure) > 0.0001 {
+            c = color.exposure(c, g.exposure.to_f32())
+        }
+        if cg.has_wb {
+            c = cg.wb.apply(c)
+        }
+        if std.f64.abs(g.contrast - 1.0) > 0.0001 {
+            let k = g.contrast.to_f32()
+            let pivot: f32 = 0.18
+            c = color.Rgb.new(
+                std.f32.max(0.0, (c.r - pivot) * k + pivot)
+                std.f32.max(0.0, (c.g - pivot) * k + pivot)
+                std.f32.max(0.0, (c.b - pivot) * k + pivot)
+            )
+        }
+        // Highlights / Shadows / Whites / Blacks tonal shaping in linear light.
+        if std.f64.abs(g.highlights) > 0.001 || std.f64.abs(g.shadows) > 0.001 || std.f64.abs(g.whites) > 0.001 || std.f64.abs(g.blacks) > 0.001 {
+            let y = std.f32.clamp(0.2126 * c.r + 0.7152 * c.g + 0.0722 * c.b, 0.0, 1.0)
+            let sh_w = (1.0 - y) * (1.0 - y)
+            let hi_w = y * y
+            let delta = (g.shadows.to_f32() * 0.25 * sh_w) + (g.highlights.to_f32() * 0.30 * hi_w) + (g.blacks.to_f32() * 0.12) + (g.whites.to_f32() * 0.18 * y)
+            c = color.Rgb.new(std.f32.max(0.0, c.r + delta), std.f32.max(0.0, c.g + delta), std.f32.max(0.0, c.b + delta))
+        }
     }
-    if cg.has_wb {
-        c = cg.wb.apply(c)
+    if g.wheels_enabled {
+        c = cg.lgg.apply(c)
     }
-    if std.f64.abs(cg.grade.contrast - 1.0) > 0.0001 {
-        let k = cg.grade.contrast.to_f32()
-        let pivot: f32 = 0.18
-        c = color.Rgb.new(
-            std.f32.max(0.0, (c.r - pivot) * k + pivot)
-            std.f32.max(0.0, (c.g - pivot) * k + pivot)
-            std.f32.max(0.0, (c.b - pivot) * k + pivot)
-        )
-    }
-    c = cg.lgg.apply(c)
-    if cg.has_perceptual {
+    if cg.has_perceptual && (g.basic_enabled || g.creative_enabled) {
         c = cg.perceptual.apply(c)
+    }
+    if g.creative_enabled && g.faded_film > 0.001 {
+        let lift = (g.faded_film * 0.12).to_f32()
+        c = color.Rgb.new(c.r * (1.0 - lift) + lift, c.g * (1.0 - lift) + lift, c.b * (1.0 - lift) + lift)
+    }
+    if g.curves_enabled {
+        // Monotone quadratic tone curve controlled by curve_lift (0), curve_mid (0.5), curve_gain (1.0).
+        let cl = std.num.clamp(g.curve_lift, 0.0, 0.5).to_f32()
+        let cm = std.num.clamp(g.curve_mid, 0.1, 0.9).to_f32()
+        let cg_hi = std.num.clamp(g.curve_gain, 0.5, 1.2).to_f32()
+        c = color.Rgb.new(eval_quad_curve(c.r, cl, cm, cg_hi), eval_quad_curve(c.g, cl, cm, cg_hi), eval_quad_curve(c.b, cl, cm, cg_hi))
     }
     if cg.curve is .Some(cv) {
         c = cv.apply(c)
     }
     if cg.lut is .Some(lut) {
         let sampled = lut.sample(c, .Tetrahedral)
-        let amt = std.num.clamp(cg.grade.lut_intensity, 0.0, 1.0).to_f32()
+        let amt = std.num.clamp(g.lut_intensity, 0.0, 1.0).to_f32()
         c = color.Rgb.new(
             c.r + (sampled.r - c.r) * amt
             c.g + (sampled.g - c.g) * amt
             c.b + (sampled.b - c.b) * amt
         )
     }
+    // Blend with original when creative look_intensity < 1.0.
+    if g.creative_enabled && g.look_intensity < 0.999 {
+        let k = std.num.clamp(g.look_intensity, 0.0, 1.0).to_f32()
+        c = color.Rgb.new(
+            rgb_in.r + (c.r - rgb_in.r) * k
+            rgb_in.g + (c.g - rgb_in.g) * k
+            rgb_in.b + (c.b - rgb_in.b) * k
+        )
+    }
     c.clean()
 }
 
-/// Apply `ColorGrade` (color pipeline + vignette + blur/sharpen + chroma key) in-place to `FrameBuffer`.
+priv fn rgb_to_hsl_deg(r: f64, g: f64, b: f64) -> (f64, f64, f64) {
+    let hi = std.f64.max(r, std.f64.max(g, b))
+    let lo = std.f64.min(r, std.f64.min(g, b))
+    let l = (hi + lo) * 0.5
+    let d = hi - lo
+    if d < 0.0001 { return (0.0, 0.0, l) }
+    let s = if l > 0.5 { d / (2.0 - hi - lo) } else { d / (hi + lo) }
+    let h = if hi == r { ((g - b) / d) * 60.0 }
+        else if hi == g { ((b - r) / d + 2.0) * 60.0 }
+        else { ((r - g) / d + 4.0) * 60.0 }
+    let h_pos = ((h % 360.0) + 360.0) % 360.0
+    (h_pos, s, l)
+}
+
+/// Apply `ColorGrade` (6-section Lumetri pipeline + vignette + HSL Secondary + blur/sharpen + chroma key).
 pub fn apply_grade(mut fb: FrameBuffer, grade: film_project.ColorGrade) {
     if !grade.is_active() { return }
     let cg = compile_grade(grade)
@@ -98,8 +151,11 @@ pub fn apply_grade(mut fb: FrameBuffer, grade: film_project.ColorGrade) {
     let h = fb.height.to_u64()
     let wf = std.num.max(1.0, (w - 1).to_f64())
     let hf = std.num.max(1.0, (h - 1).to_f64())
-    let has_vig = grade.vignette > 0.001
+    let has_vig = (grade.vignette_enabled || grade.vignette > 0.001) && grade.vignette > 0.001
     let vig_amt = std.num.clamp(grade.vignette, 0.0, 1.0)
+    let vig_mid = std.num.clamp(grade.vignette_midpoint, 0.1, 0.9)
+    let vig_feather = std.num.clamp(grade.vignette_feather, 0.15, 1.0)
+    let vig_round = std.num.clamp(grade.vignette_roundness, -0.5, 0.5)
     let tol = std.num.clamp(grade.chroma_tolerance, 0.05, 0.65)
     for y in 0..h {
         let vy = (y.to_f64() / hf) - 0.5
@@ -109,12 +165,36 @@ pub fn apply_grade(mut fb: FrameBuffer, grade: film_project.ColorGrade) {
             let lin = color.Rgb.from_srgb_u8(fb.rgba[di], fb.rgba[di + 1], fb.rgba[di + 2])
             let graded = apply_compiled(cg, lin)
             if has_vig {
-                let vx = (x.to_f64() / wf) - 0.5
-                let r2 = (vx * vx + vy * vy) * 2.8
-                let k = std.num.clamp(1.0 - r2 * vig_amt, 0.08, 1.0).to_f32()
+                let vx = ((x.to_f64() / wf) - 0.5) * (1.0 + vig_round)
+                let dist = std.f64.sqrt(vx * vx + vy * vy) * 2.0
+                let edge = std.num.clamp((dist - vig_mid) / vig_feather, 0.0, 1.0)
+                let k = std.num.clamp(1.0 - edge * edge * vig_amt, 0.06, 1.0).to_f32()
                 graded = color.Rgb.new(graded.r * k, graded.g * k, graded.b * k)
             }
             let out = graded.to_srgb_u8()
+            if grade.hsl_enabled {
+                let rf = out[0].to_f64() / 255.0
+                let gf = out[1].to_f64() / 255.0
+                let bf = out[2].to_f64() / 255.0
+                let (h_deg, sat, lum) = rgb_to_hsl_deg(rf, gf, bf)
+                let dh = std.f64.abs(h_deg - grade.hsl_hue_center)
+                let h_dist = if dh > 180.0 { 360.0 - dh } else { dh }
+                let keyed = h_dist <= grade.hsl_hue_range && sat >= grade.hsl_sat_min && lum >= grade.hsl_luma_min
+                if grade.hsl_show_matte {
+                    if !keyed {
+                        out[0] = 92u8; out[1] = 94u8; out[2] = 98u8
+                    }
+                } else if keyed {
+                    let s_mul = std.num.clamp(grade.hsl_shift_sat, 0.0, 2.5)
+                    let mean = (rf + gf + bf) / 3.0
+                    let r2 = std.num.clamp(mean + (rf - mean) * s_mul + grade.hsl_shift_hue * 0.003, 0.0, 1.0)
+                    let g2 = std.num.clamp(mean + (gf - mean) * s_mul, 0.0, 1.0)
+                    let b2 = std.num.clamp(mean + (bf - mean) * s_mul - grade.hsl_shift_hue * 0.003, 0.0, 1.0)
+                    out[0] = (r2 * 255.0).to_u8()
+                    out[1] = (g2 * 255.0).to_u8()
+                    out[2] = (b2 * 255.0).to_u8()
+                }
+            }
             fb.rgba[di] = out[0]
             fb.rgba[di + 1] = out[1]
             fb.rgba[di + 2] = out[2]

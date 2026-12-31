@@ -1,0 +1,236 @@
+/// Complete 6-Section FilmCraft Lumetri Color Grading Panel (each section with its own on/off
+/// `poraui.switch` + collapsible disclosure, 8 Creative Looks, RGB Curves `poraui.line_chart`,
+/// GPU RGB Color Wheels, HSL Secondary + Show Key Matte, and Vignette geometry).
+namespace hfilm_ui
+
+/// Build the 9-point RGB Tone Curve `ChartData` from `(curve_lift, curve_mid, curve_gain)`.
+pub fn make_curve_chart_data(lift: f64, mid: f64, gain: f64) -> poraui.ChartData {
+    let cats: Vec<str> = ["0%", "12", "25%", "37", "50%", "62", "75%", "87", "100%"]
+    let vals: Vec<f64> = []
+    let ident: Vec<f64> = []
+    let cl = std.num.clamp(lift, 0.0, 0.5)
+    let cm = std.num.clamp(mid, 0.1, 0.9)
+    let cg = std.num.clamp(gain, 0.5, 1.2)
+    for i in 0..9u64 {
+        let u = i.to_f64() / 8.0
+        let inv = 1.0 - u
+        let y = std.num.clamp(inv * inv * cl + 2.0 * inv * u * cm + u * u * cg, 0.0, 1.0)
+        vals.push(y * 100.0)
+        ident.push(u * 100.0)
+    }
+    let series: Vec<poraui.ChartSeries> = [
+        poraui.ChartSeries { label: "RGB Curve", values: move vals, color: .Some(rgba_hex(59, 130, 246)) }
+        poraui.ChartSeries { label: "Linear", values: move ident, color: .Some(rgba_hex(120, 130, 148)), dashed: true }
+    ]
+    poraui.ChartData.new(move cats, move series, .Decimal).with_range(.Some(0.0), .Some(100.0))
+}
+
+/// Update `curve_chart` in place from the active clip's curve parameters.
+pub fn refresh_curve_chart(mut m: Model) {
+    let (cl, cm, cg): (f64, f64, f64) = if m.active_clip() is .Some(c) {
+        (c.grade.curve_lift, c.grade.curve_mid, c.grade.curve_gain)
+    } else {
+        (0.0, 0.5, 1.0)
+    }
+    let cats: Vec<str> = ["0%", "12", "25%", "37", "50%", "62", "75%", "87", "100%"]
+    let vals: Vec<f64> = []
+    let ident: Vec<f64> = []
+    let c0 = std.num.clamp(cl, 0.0, 0.5)
+    let c1 = std.num.clamp(cm, 0.1, 0.9)
+    let c2 = std.num.clamp(cg, 0.5, 1.2)
+    for i in 0..9u64 {
+        let u = i.to_f64() / 8.0
+        let inv = 1.0 - u
+        vals.push(std.num.clamp(inv * inv * c0 + 2.0 * inv * u * c1 + u * u * c2, 0.0, 1.0) * 100.0)
+        ident.push(u * 100.0)
+    }
+    let series: Vec<poraui.ChartSeries> = [
+        poraui.ChartSeries { label: "RGB Curve", values: move vals, color: .Some(rgba_hex(59, 130, 246)) }
+        poraui.ChartSeries { label: "Linear", values: move ident, color: .Some(rgba_hex(120, 130, 148)), dashed: true }
+    ]
+    m.curve_chart.update(move cats, move series)
+}
+
+/// Render the full 3-column Color Workspace: Lumetri Scopes + Program Monitor + 6-Section Lumetri Color.
+pub fn draw_color_workspace(s: Model, mut v: ui.View<Msg>) {
+    let t = s.theme
+    let p = studio_palette(s.dark)
+
+    // 1. Left: Lumetri Scopes (GPU Phosphor Luma Waveform + Circular Vectorscope).
+    v.col("scopes_pane", ui.Box {
+        w: .Fixed(304.0), h: .Fill
+        style: v.style(ui.Style { bg: .Some(p.panel), border: .Some(p.border), border_w: 1.0 })
+    }) { mut v =>
+        v.row("sc_head", ui.Box {
+            w: .Fill, h: .Fixed(36.0), pad: ui.Insets.xy(10.0, 0.0), align: .Center, justify: .SpaceBetween
+            style: v.style(ui.Style { bg: .Some(p.panel_header), border: .Some(p.border), border_w: 1.0 })
+        }) { mut v =>
+            poraui.text(mut v, "sc_title", "Lumetri Scopes", t, poraui.Text { size: 12.0, face: ui.FACE_SEMIBOLD })
+            let pk = std.f32.round(s.scopes.peak_luma * 100.0).to_u64()
+            let av = std.f32.round(s.scopes.avg_luma * 100.0).to_u64()
+            poraui.chip(mut v, "sc_ire", "Avg ${av}% · Pk ${pk}%", t, poraui.Chip { size: .Sm, color: .Success })
+        }
+        v.col("sc_body", ui.Box { w: .Fill, h: .Fill, pad: ui.Insets.all(10.0), gap: 10.0, align: .Center }) { mut v =>
+            v.col("wf_wrap", ui.Box { w: .Fill, gap: 4.0 }) { mut v =>
+                poraui.text(mut v, "wf_lbl", "Waveform (Luma · IRE 0–100)", t, poraui.Text { size: 11.0, muted: true })
+                draw_gpu_image(mut v, "luma_scope_img", s.luma_scope_image, 280.0, 152.0, "Luma Waveform Scope")
+            }
+            v.col("vec_wrap", ui.Box { w: .Fill, gap: 4.0, align: .Center }) { mut v =>
+                poraui.text(mut v, "vec_lbl", "Vectorscope (YUV Chroma)", t, poraui.Text { size: 11.0, muted: true })
+                draw_gpu_image(mut v, "vectorscope_img", s.vectorscope_image, 152.0, 152.0, "Vectorscope")
+            }
+        }
+    }
+
+    // 2. Center: Large Program Monitor.
+    draw_program_monitor_pane(s, mut v, 594.0)
+
+    // 3. Right: Complete 6-Section Lumetri Color Grading Panel.
+    v.col("color_pane", ui.Box {
+        w: .Fixed(378.0), h: .Fill
+        style: v.style(ui.Style { bg: .Some(p.panel), border: .Some(p.border), border_w: 1.0 })
+    }) { mut v =>
+        v.row("cp_head", ui.Box {
+            w: .Fill, h: .Fixed(36.0), pad: ui.Insets.xy(10.0, 0.0), align: .Center, justify: .SpaceBetween
+            style: v.style(ui.Style { bg: .Some(p.panel_header), border: .Some(p.border), border_w: 1.0 })
+        }) { mut v =>
+            poraui.text(mut v, "insp_title", "Lumetri Color", t, poraui.Text { size: 12.0, face: ui.FACE_SEMIBOLD })
+            poraui.button(mut v, "reset_grade", "Reset", t, poraui.Button { variant: .Ghost, size: .Sm, radius: .Sm, icon: .Some(.RotateCcw), inset: .Some(6.0) }, .ResetGrade)
+        }
+        v.scroll("insp_body", ui.Box { w: .Fill, h: .Fill, pad: ui.Insets.all(10.0), gap: 6.0 }) { mut v =>
+            let .Some(clip) = s.active_clip() else {
+                poraui.empty_state(mut v, "no_grade", t, poraui.EmptyState { title: "No video clip selected", description: "Select a video clip on the timeline to grade in linear light.", icon: .Some(.Palette) }) { mut _v => () }
+                return
+            }
+            let g = clip.grade.clone()
+            let sw: f32 = 328.0
+            poraui.switch(mut v, "grade_on", "Master Grade (${clip.name})", g.enabled, t, poraui.Choice {}, .ToggleGradeEnabled)
+            poraui.separator(mut v, "c_sep0", .Horizontal, t)
+
+            // Section 1: Basic Correction (Temperature, Tint, Exposure, Contrast, Highlights, Shadows, Whites, Blacks, Saturation).
+            v.row("sec_basic_hdr", ui.Box { w: .Fill, align: .Center, justify: .SpaceBetween }) { mut v =>
+                poraui.switch(mut v, "sw_basic", "Basic Correction", g.basic_enabled, t, poraui.Choice { size: .Sm }, .ToggleColorSection { section: 0 })
+                poraui.button(mut v, "exp_basic", if s.col_basic_open { "Hide" } else { "Show" }, t, poraui.Button { variant: .Ghost, size: .Sm, radius: .Sm, inset: .Some(6.0) }, .ToggleColorOpen { section: 0 })
+            }
+            if s.col_basic_open {
+                v.col("sec_basic_body", ui.Box { w: .Fill, gap: 5.0, pad: ui.Insets.xy(4.0, 4.0) }) { mut v =>
+                    poraui.slider(mut v, "temp", "Temperature (K)", g.temperature.to_f32(), t, poraui.Slider { min: 3500.0, max: 9000.0, step: 100.0, width: sw }) { value => .SetTemperature { value } }
+                    poraui.slider(mut v, "tint", "Tint", g.tint.to_f32(), t, poraui.Slider { min: -0.5, max: 0.5, step: 0.02, width: sw }) { value => .SetTint { value } }
+                    poraui.slider(mut v, "exposure", "Exposure (stops)", g.exposure.to_f32(), t, poraui.Slider { min: -2.0, max: 2.0, step: 0.1, width: sw }) { value => .SetExposure { value } }
+                    poraui.slider(mut v, "contrast", "Contrast", g.contrast.to_f32(), t, poraui.Slider { min: 0.4, max: 1.8, step: 0.05, width: sw }) { value => .SetContrast { value } }
+                    poraui.slider(mut v, "highlights", "Highlights", g.highlights.to_f32(), t, poraui.Slider { min: -1.0, max: 1.0, step: 0.05, width: sw }) { value => .SetHighlights { value } }
+                    poraui.slider(mut v, "shadows", "Shadows", g.shadows.to_f32(), t, poraui.Slider { min: -1.0, max: 1.0, step: 0.05, width: sw }) { value => .SetShadows { value } }
+                    poraui.slider(mut v, "whites", "Whites", g.whites.to_f32(), t, poraui.Slider { min: -1.0, max: 1.0, step: 0.05, width: sw }) { value => .SetWhites { value } }
+                    poraui.slider(mut v, "blacks", "Blacks", g.blacks.to_f32(), t, poraui.Slider { min: -1.0, max: 1.0, step: 0.05, width: sw }) { value => .SetBlacks { value } }
+                    poraui.slider(mut v, "saturation", "Saturation", g.saturation.to_f32(), t, poraui.Slider { min: 0.0, max: 2.0, step: 0.05, width: sw }) { value => .SetSaturation { value } }
+                }
+            }
+            poraui.separator(mut v, "c_sep1", .Horizontal, t)
+
+            // Section 2: Creative (8 Built-in Looks + Intensity, Faded Film, Sharpen, Vibrance).
+            v.row("sec_cre_hdr", ui.Box { w: .Fill, align: .Center, justify: .SpaceBetween }) { mut v =>
+                poraui.switch(mut v, "sw_cre", "Creative Looks", g.creative_enabled, t, poraui.Choice { size: .Sm }, .ToggleColorSection { section: 1 })
+                poraui.button(mut v, "exp_cre", if s.col_creative_open { "Hide" } else { "Show" }, t, poraui.Button { variant: .Ghost, size: .Sm, radius: .Sm, inset: .Some(6.0) }, .ToggleColorOpen { section: 1 })
+            }
+            if s.col_creative_open {
+                v.col("sec_cre_body", ui.Box { w: .Fill, gap: 5.0, pad: ui.Insets.xy(4.0, 4.0) }) { mut v =>
+                    v.row("looks_row1", ui.Box { w: .Fill, gap: 4.0 }) { mut v =>
+                        poraui.toggle_button(mut v, "look_none", "Natural", g.preset == .None, t, poraui.Button { variant: .Secondary, size: .Sm, radius: .Sm }, .ApplyPreset { preset: .None })
+                        poraui.toggle_button(mut v, "look_warm", "Warm", g.preset == .CinemaWarm, t, poraui.Button { variant: .Secondary, size: .Sm, radius: .Sm }, .ApplyPreset { preset: .CinemaWarm })
+                        poraui.toggle_button(mut v, "look_noir", "Noir", g.preset == .NoirMono, t, poraui.Button { variant: .Secondary, size: .Sm, radius: .Sm }, .ApplyPreset { preset: .NoirMono })
+                        poraui.toggle_button(mut v, "look_teal", "Teal/Org", g.preset == .TealOrange, t, poraui.Button { variant: .Secondary, size: .Sm, radius: .Sm }, .ApplyPreset { preset: .TealOrange })
+                    }
+                    v.row("looks_row2", ui.Box { w: .Fill, gap: 4.0 }) { mut v =>
+                        poraui.toggle_button(mut v, "look_vintage", "Vintage", g.preset == .VintageFade, t, poraui.Button { variant: .Secondary, size: .Sm, radius: .Sm }, .ApplyPreset { preset: .VintageFade })
+                        poraui.toggle_button(mut v, "look_vivid", "Vivid", g.preset == .VividPop, t, poraui.Button { variant: .Secondary, size: .Sm, radius: .Sm }, .ApplyPreset { preset: .VividPop })
+                        poraui.toggle_button(mut v, "look_bleach", "Bleach", g.preset == .BleachBypass, t, poraui.Button { variant: .Secondary, size: .Sm, radius: .Sm }, .ApplyPreset { preset: .BleachBypass })
+                        poraui.toggle_button(mut v, "look_cin", "Cinema", g.preset == .CinemaTeal, t, poraui.Button { variant: .Secondary, size: .Sm, radius: .Sm }, .ApplyPreset { preset: .CinemaTeal })
+                    }
+                    poraui.slider(mut v, "look_int", "Look Intensity", g.look_intensity.to_f32(), t, poraui.Slider { min: 0.0, max: 1.0, step: 0.05, width: sw }) { value => .SetLookIntensity { value } }
+                    poraui.slider(mut v, "faded", "Faded Film", g.faded_film.to_f32(), t, poraui.Slider { min: 0.0, max: 1.0, step: 0.05, width: sw }) { value => .SetFadedFilm { value } }
+                    poraui.slider(mut v, "cre_sharp", "Sharpen", g.sharpen.to_f32(), t, poraui.Slider { min: 0.0, max: 1.0, step: 0.05, width: sw }) { value => .SetClipSharpen { value } }
+                    poraui.slider(mut v, "vibrance", "Vibrance", g.vibrance.to_f32(), t, poraui.Slider { min: -1.0, max: 1.0, step: 0.05, width: sw }) { value => .SetVibrance { value } }
+                }
+            }
+            poraui.separator(mut v, "c_sep2", .Horizontal, t)
+
+            // Section 3: RGB Curves (`poraui.line_chart` + Lift/Mid/Gain sliders).
+            v.row("sec_crv_hdr", ui.Box { w: .Fill, align: .Center, justify: .SpaceBetween }) { mut v =>
+                poraui.switch(mut v, "sw_crv", "RGB Curves", g.curves_enabled, t, poraui.Choice { size: .Sm }, .ToggleColorSection { section: 2 })
+                poraui.button(mut v, "exp_crv", if s.col_curves_open { "Hide" } else { "Show" }, t, poraui.Button { variant: .Ghost, size: .Sm, radius: .Sm, inset: .Some(6.0) }, .ToggleColorOpen { section: 2 })
+            }
+            if s.col_curves_open {
+                v.col("sec_crv_body", ui.Box { w: .Fill, gap: 6.0, pad: ui.Insets.xy(4.0, 4.0) }) { mut v =>
+                    poraui.line_chart(
+                        mut v, "rgb_curve_chart", "Tone Curve", s.curve_chart, s.curve_chart_state, t,
+                        poraui.Chart { width: 328.0, height: 112.0, points: true, legend: false, animate: false }
+                    ) { ev => .CurveChartEvent { event: ev } }
+                    poraui.slider(mut v, "crv_lift", "Curve Black Lift", g.curve_lift.to_f32(), t, poraui.Slider { min: 0.0, max: 0.45, step: 0.02, width: sw }) { value => .SetCurveLift { value } }
+                    poraui.slider(mut v, "crv_mid", "Curve Midtones", g.curve_mid.to_f32(), t, poraui.Slider { min: 0.15, max: 0.85, step: 0.02, width: sw }) { value => .SetCurveMid { value } }
+                    poraui.slider(mut v, "crv_gain", "Curve Highlight Gain", g.curve_gain.to_f32(), t, poraui.Slider { min: 0.55, max: 1.15, step: 0.02, width: sw }) { value => .SetCurveGain { value } }
+                }
+            }
+            poraui.separator(mut v, "c_sep3", .Horizontal, t)
+
+            // Section 4: Color Wheels & Match (3 GPU RGB Wheels + Lift/Gamma/Gain sliders).
+            v.row("sec_whl_hdr", ui.Box { w: .Fill, align: .Center, justify: .SpaceBetween }) { mut v =>
+                poraui.switch(mut v, "sw_whl", "Color Wheels & Match", g.wheels_enabled, t, poraui.Choice { size: .Sm }, .ToggleColorSection { section: 3 })
+                poraui.button(mut v, "exp_whl", if s.col_wheels_open { "Hide" } else { "Show" }, t, poraui.Button { variant: .Ghost, size: .Sm, radius: .Sm, inset: .Some(6.0) }, .ToggleColorOpen { section: 3 })
+            }
+            if s.col_wheels_open {
+                v.col("sec_whl_body", ui.Box { w: .Fill, gap: 6.0, pad: ui.Insets.xy(4.0, 4.0) }) { mut v =>
+                    v.row("wheels_row", ui.Box { w: .Fill, justify: .SpaceBetween, align: .Center, pad: ui.Insets.xy(6.0, 2.0) }) { mut v =>
+                        v.col("w_lift", ui.Box { align: .Center, gap: 3.0 }) { mut v =>
+                            draw_gpu_image(mut v, "wheel_lift_img", s.wheel_lift_image, 76.0, 76.0, "Shadows Color Wheel")
+                            poraui.text(mut v, "wl_t", "Shadows", t, poraui.Text { size: 10.0, muted: true })
+                        }
+                        v.col("w_gamma", ui.Box { align: .Center, gap: 3.0 }) { mut v =>
+                            draw_gpu_image(mut v, "wheel_gamma_img", s.wheel_gamma_image, 76.0, 76.0, "Midtones Color Wheel")
+                            poraui.text(mut v, "wg_t", "Midtones", t, poraui.Text { size: 10.0, muted: true })
+                        }
+                        v.col("w_gain", ui.Box { align: .Center, gap: 3.0 }) { mut v =>
+                            draw_gpu_image(mut v, "wheel_gain_img", s.wheel_gain_image, 76.0, 76.0, "Highlights Color Wheel")
+                            poraui.text(mut v, "wh_t", "Highlights", t, poraui.Text { size: 10.0, muted: true })
+                        }
+                    }
+                    poraui.slider(mut v, "lift", "Lift (Shadows)", g.lift_r.to_f32(), t, poraui.Slider { min: -0.3, max: 0.3, step: 0.02, width: sw }) { value => .SetLift { value } }
+                    poraui.slider(mut v, "gamma", "Gamma (Midtones)", g.gamma_r.to_f32(), t, poraui.Slider { min: 0.5, max: 1.8, step: 0.05, width: sw }) { value => .SetGamma { value } }
+                    poraui.slider(mut v, "gain", "Gain (Highlights)", g.gain_r.to_f32(), t, poraui.Slider { min: 0.5, max: 1.8, step: 0.05, width: sw }) { value => .SetGain { value } }
+                }
+            }
+            poraui.separator(mut v, "c_sep4", .Horizontal, t)
+
+            // Section 5: HSL Secondary (Hue/Sat/Luma Key + Show Key Matte + Correction).
+            v.row("sec_hsl_hdr", ui.Box { w: .Fill, align: .Center, justify: .SpaceBetween }) { mut v =>
+                poraui.switch(mut v, "sw_hsl", "HSL Secondary", g.hsl_enabled, t, poraui.Choice { size: .Sm }, .ToggleColorSection { section: 4 })
+                poraui.button(mut v, "exp_hsl", if s.col_hsl_open { "Hide" } else { "Show" }, t, poraui.Button { variant: .Ghost, size: .Sm, radius: .Sm, inset: .Some(6.0) }, .ToggleColorOpen { section: 4 })
+            }
+            if s.col_hsl_open {
+                v.col("sec_hsl_body", ui.Box { w: .Fill, gap: 5.0, pad: ui.Insets.xy(4.0, 4.0) }) { mut v =>
+                    poraui.switch(mut v, "hsl_matte", "Show Key Matte (Color/Gray)", g.hsl_show_matte, t, poraui.Choice { size: .Sm }, .ToggleHslMatte)
+                    poraui.slider(mut v, "hsl_hc", "Key Hue Center (°)", g.hsl_hue_center.to_f32(), t, poraui.Slider { min: 0.0, max: 360.0, step: 5.0, width: sw }) { value => .SetHslHueCenter { value } }
+                    poraui.slider(mut v, "hsl_hr", "Key Hue Range (°)", g.hsl_hue_range.to_f32(), t, poraui.Slider { min: 5.0, max: 120.0, step: 5.0, width: sw }) { value => .SetHslHueRange { value } }
+                    poraui.slider(mut v, "hsl_sat", "Key Sat Min", g.hsl_sat_min.to_f32(), t, poraui.Slider { min: 0.0, max: 0.8, step: 0.05, width: sw }) { value => .SetHslSatMin { value } }
+                    poraui.slider(mut v, "hsl_lum", "Key Luma Min", g.hsl_luma_min.to_f32(), t, poraui.Slider { min: 0.0, max: 0.8, step: 0.05, width: sw }) { value => .SetHslLumaMin { value } }
+                    poraui.slider(mut v, "hsl_sh", "Secondary Hue Shift", g.hsl_shift_hue.to_f32(), t, poraui.Slider { min: -60.0, max: 60.0, step: 2.0, width: sw }) { value => .SetHslShiftHue { value } }
+                    poraui.slider(mut v, "hsl_ss", "Secondary Saturation", g.hsl_shift_sat.to_f32(), t, poraui.Slider { min: 0.0, max: 2.2, step: 0.05, width: sw }) { value => .SetHslShiftSat { value } }
+                }
+            }
+            poraui.separator(mut v, "c_sep5", .Horizontal, t)
+
+            // Section 6: Vignette (Amount, Midpoint, Roundness, Feather).
+            v.row("sec_vig_hdr", ui.Box { w: .Fill, align: .Center, justify: .SpaceBetween }) { mut v =>
+                poraui.switch(mut v, "sw_vig", "Vignette", g.vignette_enabled, t, poraui.Choice { size: .Sm }, .ToggleColorSection { section: 5 })
+                poraui.button(mut v, "exp_vig", if s.col_vignette_open { "Hide" } else { "Show" }, t, poraui.Button { variant: .Ghost, size: .Sm, radius: .Sm, inset: .Some(6.0) }, .ToggleColorOpen { section: 5 })
+            }
+            if s.col_vignette_open {
+                v.col("sec_vig_body", ui.Box { w: .Fill, gap: 5.0, pad: ui.Insets.xy(4.0, 4.0) }) { mut v =>
+                    poraui.slider(mut v, "vig_amt", "Amount", g.vignette.to_f32(), t, poraui.Slider { min: 0.0, max: 1.0, step: 0.05, width: sw }) { value => .SetClipVignette { value } }
+                    poraui.slider(mut v, "vig_mid", "Midpoint", g.vignette_midpoint.to_f32(), t, poraui.Slider { min: 0.1, max: 0.9, step: 0.05, width: sw }) { value => .SetVignetteMidpoint { value } }
+                    poraui.slider(mut v, "vig_rnd", "Roundness", g.vignette_roundness.to_f32(), t, poraui.Slider { min: -0.5, max: 0.5, step: 0.05, width: sw }) { value => .SetVignetteRoundness { value } }
+                    poraui.slider(mut v, "vig_fth", "Feather", g.vignette_feather.to_f32(), t, poraui.Slider { min: 0.15, max: 1.0, step: 0.05, width: sw }) { value => .SetVignetteFeather { value } }
+                }
+            }
+        }
+    }
+}

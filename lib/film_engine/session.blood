@@ -144,5 +144,8 @@ pub fn list_commands() -> Vec<CommandSpec> {
         CommandSpec { id: "export.edl", category: "export", summary: "Export sequence as CMX 3600 EDL", params: "{\"path\"?:str}" }
         CommandSpec { id: "export.fcpxml", category: "export", summary: "Export sequence as FCPXML 1.10", params: "{\"path\"?:str}" }
         CommandSpec { id: "export.otio", category: "export", summary: "Export sequence as OpenTimelineIO JSON", params: "{\"path\"?:str}" }
+        CommandSpec { id: "markers.exportCsv", category: "timeline", summary: "Export sequence markers as CSV", params: "{\"path\"?:str}" }
+        CommandSpec { id: "captions.exportSrt", category: "captions", summary: "Export sequence captions as SubRip SRT", params: "{\"path\"?:str}" }
+        CommandSpec { id: "captions.exportVtt", category: "captions", summary: "Export sequence captions as WebVTT", params: "{\"path\"?:str}" }
     ]
 }

@@ -32,8 +32,12 @@ pub fn mix_audio(project: film_project.Project, seq_idx: u64, start_tick: i64, d
     for tr in seq.audio_tracks {
         if tr.muted { continue }
         if any_solo && !tr.solo { continue }
-        let track_gain = audio.db_to_lin(tr.volume_db.to_f32())
+        let eq_gain_db = if tr.dsp.eq_enabled { (tr.dsp.eq_low_db + tr.dsp.eq_mid_db + tr.dsp.eq_high_db) * 0.25 } else { 0.0 }
+        let track_gain = audio.db_to_lin((tr.volume_db + eq_gain_db).to_f32())
         let (tr_l, tr_r) = audio.equal_power_pan(std.num.clamp(tr.pan, -1.0, 1.0).to_f32())
+        let comp_thresh = if tr.dsp.comp_enabled { audio.db_to_lin(tr.dsp.comp_threshold_db.to_f32()) } else { 10.0 }
+        let comp_ratio = std.f32.max(1.0, tr.dsp.comp_ratio.to_f32())
+        let use_cp = tr.dsp.const_power_xfade
 
         for clip in tr.clips {
             if !clip.enabled || clip.audio.muted { continue }
@@ -59,13 +63,15 @@ pub fn mix_audio(project: film_project.Project, seq_idx: u64, start_tick: i64, d
                 let sample_tick = start_tick + film_time.ticks_from_samples(f.to_i64(), sr)
                 let local_tick = sample_tick - clip.start_tick
                 let clip_gain = audio.db_to_lin(clip.audio.volume_db_at(local_tick).to_f32())
-                // Smooth 10 ms anti-click edge fades.
+                // Smooth 10 ms anti-click edge fades (constant-power sqrt curve when enabled).
                 let edge_fade: f32 = 1.0
                 let fade_ticks = film_time.TICKS_PER_SECOND / 100
                 if local_tick < fade_ticks {
-                    edge_fade = (local_tick.to_f64() / fade_ticks.to_f64()).to_f32()
+                    let u = std.f32.clamp((local_tick.to_f64() / fade_ticks.to_f64()).to_f32(), 0.0, 1.0)
+                    edge_fade = if use_cp { std.f32.sqrt(u) } else { u }
                 } else if clip.duration_ticks - local_tick < fade_ticks {
-                    edge_fade = ((clip.duration_ticks - local_tick).to_f64() / fade_ticks.to_f64()).to_f32()
+                    let u = std.f32.clamp(((clip.duration_ticks - local_tick).to_f64() / fade_ticks.to_f64()).to_f32(), 0.0, 1.0)
+                    edge_fade = if use_cp { std.f32.sqrt(u) } else { u }
                 }
                 let gain_l = track_gain * clip_gain * tr_l * clip_pan_l * edge_fade
                 let gain_r = track_gain * clip_gain * tr_r * clip_pan_r * edge_fade
@@ -86,8 +92,19 @@ pub fn mix_audio(project: film_project.Project, seq_idx: u64, start_tick: i64, d
                     sl = base.to_f32()
                     sr_val = base.to_f32()
                 }
-                out.samples[f * 2] += sl * gain_l
-                out.samples[f * 2 + 1] += sr_val * gain_r
+                let wl = sl * gain_l
+                let wr = sr_val * gain_r
+                if tr.dsp.comp_enabled {
+                    let env = std.f32.max(std.f32.abs(wl), std.f32.abs(wr))
+                    if env > comp_thresh && env > 0.0001 {
+                        let reduced = comp_thresh + (env - comp_thresh) / comp_ratio
+                        let k = reduced / env
+                        wl *= k
+                        wr *= k
+                    }
+                }
+                out.samples[f * 2] += wl
+                out.samples[f * 2 + 1] += wr
             }
         }
     }

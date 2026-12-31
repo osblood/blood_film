@@ -56,3 +56,22 @@ test "disk save/load, PNG frame write, and WAV export using MemFs" {
         assert wav_bytes > 1000
     }
 }
+
+test "SRT, WebVTT caption round-trip and Markers CSV export" {
+    let demo = film_project.Project.demo()
+    let srt = export_srt(demo, 0)?
+    assert srt.contains("00:00:02,000 --> 00:00:05,000")
+    assert srt.contains("BLOOD FILM")
+
+    let vtt = export_vtt(demo, 0)?
+    assert vtt.starts_with("WEBVTT")
+    assert vtt.contains("00:00:06.000 --> 00:00:09.000")
+
+    let fresh = film_project.Project.new("SubTest")
+    let imported = import_captions(mut fresh, srt)?
+    assert imported == 2 && fresh.sequences[0].captions.len() == 2
+
+    let csv = export_markers_csv(demo, 0)?
+    assert csv.starts_with("Name,Timecode,Color,Comment")
+    assert csv.contains("\"Slate\"")
+}

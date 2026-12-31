@@ -1,0 +1,255 @@
+/// Dedicated FilmCraft Effect Controls (Keyframes + Value Graph + Blend Modes + Crop + Speed),
+/// Audio Track Mixer + Per-Track DSP Rack + Normalize, and Text / Titles & Captions (SRT/WebVTT) panels.
+namespace hfilm_ui
+
+/// Build the Keyframe Value Graph `ChartData` sampled across the active clip for `kf_param`.
+pub fn make_kf_chart_data() -> poraui.ChartData {
+    let cats: Vec<str> = ["0%", "20%", "40%", "60%", "80%", "100%"]
+    let vals: Vec<f64> = [100.0, 100.0, 100.0, 100.0, 100.0, 100.0]
+    let series: Vec<poraui.ChartSeries> = [
+        poraui.ChartSeries { label: "Value", values: move vals, color: .Some(rgba_hex(59, 130, 246)) }
+    ]
+    poraui.ChartData.new(move cats, move series, .Decimal)
+}
+
+/// Re-sample the active clip's keyframe track for `kf_param` into `m.kf_chart`.
+pub fn refresh_kf_chart(mut m: Model) {
+    let cats: Vec<str> = ["0%", "20%", "40%", "60%", "80%", "100%"]
+    let vals: Vec<f64> = []
+    let lbl = match m.kf_param {
+        1 => "Scale %"
+        2 => "Pos X %"
+        3 => "Pos Y %"
+        4 => "Rotation °"
+        _ => "Opacity %"
+    }
+    if m.active_clip() is .Some(c) {
+        let dur = std.num.max(1i64, c.duration_ticks)
+        for i in 0..6u64 {
+            let local = (dur * i.to_i64()) / 5
+            let v = match m.kf_param {
+                1 => c.transform.scale_at(local) * 100.0
+                2 => c.transform.pos_x_at(local) * 100.0
+                3 => c.transform.pos_y_at(local) * 100.0
+                4 => c.transform.rotation_at(local)
+                _ => c.transform.opacity_at(local) * 100.0
+            }
+            vals.push(v)
+        }
+    } else {
+        for _ in 0..6u64 { vals.push(0.0) }
+    }
+    let series: Vec<poraui.ChartSeries> = [
+        poraui.ChartSeries { label: lbl, values: move vals, color: .Some(rgba_hex(59, 130, 246)) }
+    ]
+    m.kf_chart.update(move cats, move series)
+}
+
+/// Render Effect Controls: Speed/Duration, Enable/Duplicate, Blend Modes, Keyframe Navigator +
+/// live `poraui.line_chart` Value Graph, Crop sliders, Optics FX, and Transitions.
+pub fn draw_effect_controls_body(s: Model, mut v: ui.View<Msg>, w: f32) {
+    let t = s.theme
+    let fps = s.session.settings().fps
+    let .Some(clip) = s.active_clip() else {
+        poraui.empty_state(mut v, "no_clip", t, poraui.EmptyState { title: "No clip selected", description: "Select a clip on the timeline to edit Motion, Keyframes, Crop, Blend Mode, and Effects.", icon: .Some(.SlidersHorizontal) }) { mut _v => () }
+        return
+    }
+    let start_tc = film_time.format_timecode(clip.start_tick, fps, false)
+    let dur_tc = film_time.format_timecode(clip.duration_ticks, fps, false)
+    let local = std.num.max(0i64, s.session.playhead() - clip.start_tick)
+    let sl_w = std.f32.max(180.0, w - 22.0)
+
+    v.scroll("ec_scroll", ui.Box { w: .Fill, h: .Fill, gap: 7.0 }) { mut v =>
+        // Clip identity + Enable toggle + Duplicate + Ripple Delete.
+        v.row("ec_hdr", ui.Box { w: .Fill, align: .Center, gap: 6.0 }) { mut v =>
+            poraui.text(mut v, "clip_name", clip.name, t, poraui.Text { size: 13.0, face: ui.FACE_SEMIBOLD, width: .Fill })
+            poraui.chip(mut v, "clip_tc", "$start_tc · $dur_tc", t, poraui.Chip { size: .Sm, color: .Default })
+        }
+        v.row("ec_ops", ui.Box { w: .Fill, align: .Center, gap: 6.0 }) { mut v =>
+            poraui.switch(mut v, "clip_en", "Enabled", clip.enabled, t, poraui.Choice { size: .Sm }, .ToggleClipEnabled)
+            v.spacer("ec_sp", .Fill, .Hug)
+            poraui.button(mut v, "dup_clip", "Duplicate", t, poraui.Button { variant: .Secondary, size: .Sm, radius: .Sm, icon: .Some(.Copy), inset: .Some(8.0) }, .DuplicateSelected)
+            poraui.button(mut v, "ripple_del", "Delete", t, poraui.Button { variant: .DangerSoft, size: .Sm, radius: .Sm, icon: .Some(.Trash2), inset: .Some(8.0) }, .RippleDeleteSelected)
+        }
+        // Speed / Rate Stretch (25%–400%).
+        poraui.slider(mut v, "speed", "Speed / Rate Stretch (%)", (clip.speed * 100.0).to_f32(), t, poraui.Slider { min: 25.0, max: 400.0, step: 5.0, width: sl_w }) { pct => .SetClipSpeed { pct } }
+
+        poraui.separator(mut v, "ec_sep1", .Horizontal, t)
+
+        // Blend Mode selector (`Normal`, `Multiply`, `Screen`, `Overlay`, `Add`).
+        poraui.text(mut v, "bm_lbl", "Blend Mode: ${clip.transform.blend_mode.label()}", t, poraui.Text { size: 11.0, face: ui.FACE_MEDIUM, muted: true })
+        v.row("bm_row", ui.Box { w: .Fill, gap: 4.0 }) { mut v =>
+            poraui.toggle_button(mut v, "bm_norm", "Normal", clip.transform.blend_mode == .Normal, t, poraui.Button { variant: .Secondary, size: .Sm, radius: .Sm }, .SetBlendMode { mode: .Normal })
+            poraui.toggle_button(mut v, "bm_mul", "Multiply", clip.transform.blend_mode == .Multiply, t, poraui.Button { variant: .Secondary, size: .Sm, radius: .Sm }, .SetBlendMode { mode: .Multiply })
+            poraui.toggle_button(mut v, "bm_scr", "Screen", clip.transform.blend_mode == .Screen, t, poraui.Button { variant: .Secondary, size: .Sm, radius: .Sm }, .SetBlendMode { mode: .Screen })
+            poraui.toggle_button(mut v, "bm_ovr", "Overlay", clip.transform.blend_mode == .Overlay, t, poraui.Button { variant: .Secondary, size: .Sm, radius: .Sm }, .SetBlendMode { mode: .Overlay })
+            poraui.toggle_button(mut v, "bm_add", "Add", clip.transform.blend_mode == .Add, t, poraui.Button { variant: .Secondary, size: .Sm, radius: .Sm }, .SetBlendMode { mode: .Add })
+        }
+
+        poraui.separator(mut v, "ec_sep2", .Horizontal, t)
+
+        // Keyframe Navigator (`◀ ◆ ▶`) + Live Keyframe Value Graph (`poraui.line_chart`).
+        v.row("kf_hdr", ui.Box { w: .Fill, align: .Center, justify: .SpaceBetween }) { mut v =>
+            poraui.text(mut v, "kf_t", "Keyframes & Value Graph", t, poraui.Text { size: 11.5, face: ui.FACE_SEMIBOLD })
+            v.row("kf_nav", ui.Box { w: .Hug, gap: 3.0 }) { mut v =>
+                poraui.button(mut v, "kf_prev", "◀", t, poraui.Button { variant: .Secondary, size: .Sm, radius: .Sm, inset: .Some(6.0) }, .KeyframeStep { dir: -1 })
+                poraui.button(mut v, "kf_tog", "◆ Key", t, poraui.Button { variant: .Primary, size: .Sm, radius: .Sm, inset: .Some(8.0) }, .KeyframeToggleAtPlayhead)
+                poraui.button(mut v, "kf_next", "▶", t, poraui.Button { variant: .Secondary, size: .Sm, radius: .Sm, inset: .Some(6.0) }, .KeyframeStep { dir: 1 })
+            }
+        }
+        v.row("kf_params", ui.Box { w: .Fill, gap: 4.0 }) { mut v =>
+            poraui.toggle_button(mut v, "kp_op", "Opacity", s.kf_param == 0, t, poraui.Button { variant: .Secondary, size: .Sm, radius: .Sm }, .SelectKfParam { param: 0 })
+            poraui.toggle_button(mut v, "kp_sc", "Scale", s.kf_param == 1, t, poraui.Button { variant: .Secondary, size: .Sm, radius: .Sm }, .SelectKfParam { param: 1 })
+            poraui.toggle_button(mut v, "kp_px", "Pos X", s.kf_param == 2, t, poraui.Button { variant: .Secondary, size: .Sm, radius: .Sm }, .SelectKfParam { param: 2 })
+            poraui.toggle_button(mut v, "kp_py", "Pos Y", s.kf_param == 3, t, poraui.Button { variant: .Secondary, size: .Sm, radius: .Sm }, .SelectKfParam { param: 3 })
+            poraui.toggle_button(mut v, "kp_rt", "Rot", s.kf_param == 4, t, poraui.Button { variant: .Secondary, size: .Sm, radius: .Sm }, .SelectKfParam { param: 4 })
+        }
+        poraui.line_chart(
+            mut v, "kf_graph", "Keyframe Value Graph", s.kf_chart, s.kf_chart_state, t,
+            poraui.Chart { width: sl_w, height: 96.0, points: true, legend: false, animate: false }
+        ) { ev => .KfChartEvent { event: ev } }
+
+        // Motion & Transform Sliders.
+        poraui.slider(mut v, "opacity", "Opacity", clip.transform.opacity_at(local).to_f32(), t, poraui.Slider { min: 0.0, max: 1.0, step: 0.05, width: sl_w }) { value => .SetClipOpacity { value } }
+        poraui.slider(mut v, "scale", "Scale", clip.transform.scale_at(local).to_f32(), t, poraui.Slider { min: 0.25, max: 2.0, step: 0.05, width: sl_w }) { value => .SetClipScale { value } }
+        poraui.slider(mut v, "pos_x", "Position X", clip.transform.pos_x_at(local).to_f32(), t, poraui.Slider { min: -0.6, max: 0.6, step: 0.05, width: sl_w }) { value => .SetClipPosX { value } }
+        poraui.slider(mut v, "pos_y", "Position Y", clip.transform.pos_y_at(local).to_f32(), t, poraui.Slider { min: -0.6, max: 0.6, step: 0.05, width: sl_w }) { value => .SetClipPosY { value } }
+        poraui.slider(mut v, "rot", "Rotation (°)", clip.transform.rotation_at(local).to_f32(), t, poraui.Slider { min: -180.0, max: 180.0, step: 1.0, width: sl_w }) { value => .SetClipRotation { value } }
+
+        poraui.separator(mut v, "ec_sep3", .Horizontal, t)
+        poraui.text(mut v, "crop_lbl", "Crop (Top / Bottom / Left / Right)", t, poraui.Text { size: 11.0, face: ui.FACE_MEDIUM, muted: true })
+        poraui.slider(mut v, "crop_t", "Crop Top", clip.transform.crop_top.to_f32(), t, poraui.Slider { min: 0.0, max: 0.45, step: 0.02, width: sl_w }) { value => .SetClipCrop { side: 0, value } }
+        poraui.slider(mut v, "crop_b", "Crop Bottom", clip.transform.crop_bottom.to_f32(), t, poraui.Slider { min: 0.0, max: 0.45, step: 0.02, width: sl_w }) { value => .SetClipCrop { side: 1, value } }
+        poraui.slider(mut v, "crop_l", "Crop Left", clip.transform.crop_left.to_f32(), t, poraui.Slider { min: 0.0, max: 0.45, step: 0.02, width: sl_w }) { value => .SetClipCrop { side: 2, value } }
+        poraui.slider(mut v, "crop_r", "Crop Right", clip.transform.crop_right.to_f32(), t, poraui.Slider { min: 0.0, max: 0.45, step: 0.02, width: sl_w }) { value => .SetClipCrop { side: 3, value } }
+
+        poraui.separator(mut v, "ec_sep4", .Horizontal, t)
+        poraui.slider(mut v, "blur", "Blur", clip.grade.blur.to_f32(), t, poraui.Slider { min: 0.0, max: 4.0, step: 0.2, width: sl_w }) { value => .SetClipBlur { value } }
+        poraui.slider(mut v, "sharp", "Sharpen", clip.grade.sharpen.to_f32(), t, poraui.Slider { min: 0.0, max: 1.0, step: 0.05, width: sl_w }) { value => .SetClipSharpen { value } }
+        poraui.switch(mut v, "chroma", "Chroma Key (Green Screen)", clip.grade.chroma_key, t, poraui.Choice {}, .ToggleClipChromaKey)
+
+        poraui.text(mut v, "tr_lbl", "Incoming Transition: ${clip.transition_in.kind.label()}", t, poraui.Text { size: 11.0, muted: true })
+        v.row("tr_row", ui.Box { w: .Fill, gap: 4.0 }) { mut v =>
+            poraui.toggle_button(mut v, "tr_none", "Cut", clip.transition_in.kind == .None, t, poraui.Button { variant: .Secondary, size: .Sm, radius: .Sm }, .SetClipTransition { kind: .None })
+            poraui.toggle_button(mut v, "tr_dis", "Dissolve", clip.transition_in.kind == .CrossDissolve, t, poraui.Button { variant: .Secondary, size: .Sm, radius: .Sm }, .SetClipTransition { kind: .CrossDissolve })
+            poraui.toggle_button(mut v, "tr_dip", "Dip Black", clip.transition_in.kind == .DipToBlack, t, poraui.Button { variant: .Secondary, size: .Sm, radius: .Sm }, .SetClipTransition { kind: .DipToBlack })
+            poraui.toggle_button(mut v, "tr_wipe", "Wipe", clip.transition_in.kind == .WipeLeft, t, poraui.Button { variant: .Secondary, size: .Sm, radius: .Sm }, .SetClipTransition { kind: .WipeLeft })
+        }
+    }
+}
+
+/// Render Audio Track Mixer with Master Bus, Normalize (-14 LUFS), Constant-Power Crossfade,
+/// Automation Modes (`Read`/`Latch`/`Touch`/`Write`), and Per-Track DSP Effects Rack.
+pub fn draw_audio_mixer_body(s: Model, mut v: ui.View<Msg>, w: f32) {
+    let t = s.theme
+    let peak_i = std.f32.round(s.meters.peak_db).to_i64()
+    let sl_w = std.f32.max(180.0, w - 36.0)
+    v.scroll("am_scroll", ui.Box { w: .Fill, h: .Fill, gap: 8.0 }) { mut v =>
+        poraui.card(mut v, "master_bus", t, poraui.Card { level: .Secondary, padding: 10.0, gap: 6.0 }) { mut v =>
+            v.row("mb_head", ui.Box { w: .Fill, align: .Center, gap: 6.0 }) { mut v =>
+                poraui.text(mut v, "mb_title", "Master Stereo Bus", t, poraui.Text { size: 12.0, face: ui.FACE_SEMIBOLD, width: .Fill })
+                poraui.chip(mut v, "peak_db", "${peak_i} dBFS", t, poraui.Chip { size: .Sm, color: if peak_i > -3 { .Danger } else { .Success } })
+                poraui.button(mut v, "norm_btn", "Normalize -14 LUFS", t, poraui.Button { variant: .Secondary, size: .Sm, radius: .Sm, inset: .Some(6.0) }, .NormalizeAudio)
+            }
+            poraui.meter(mut v, "meter_l", "Left", s.meters.peak_l, t, poraui.Progress { width: sl_w, show_value: false, color: .Success })
+            poraui.meter(mut v, "meter_r", "Right", s.meters.peak_r, t, poraui.Progress { width: sl_w, show_value: false, color: .Success })
+        }
+        if s.session.project.sequences.len() == 0 { return }
+        let seq = s.session.project.sequences[s.session.seq_idx()].clone()
+        for i in 0..seq.audio_tracks.len() {
+            let tr = seq.audio_tracks[i].clone()
+            let dsp_open = if i == 0 { s.dsp_open_0 } else { s.dsp_open_1 }
+            poraui.card(mut v, "atrack_$i", t, poraui.Card { level: .Secondary, padding: 10.0, gap: 6.0 }) { mut v =>
+                v.row("at_head", ui.Box { w: .Fill, align: .Center, gap: 5.0 }) { mut v =>
+                    poraui.chip(mut v, "at_badge", tr.name, t, poraui.Chip { size: .Sm, color: .Success })
+                    poraui.text(mut v, "at_name", "${tr.clips.len()} clips", t, poraui.Text { size: 11.0, muted: true, width: .Fill })
+                    poraui.toggle_button(mut v, "mute", "M", tr.muted, t, poraui.Button { variant: .Secondary, size: .Sm, radius: .Sm, color: .Danger }, .ToggleAudioTrackMute { index: i })
+                    poraui.toggle_button(mut v, "solo", "S", tr.solo, t, poraui.Button { variant: .Secondary, size: .Sm, radius: .Sm, color: .Warning }, .ToggleAudioTrackSolo { index: i })
+                    poraui.button(mut v, "dsp_tog", if dsp_open { "Hide DSP" } else { "DSP Rack" }, t, poraui.Button { variant: .Ghost, size: .Sm, radius: .Sm, inset: .Some(6.0) }, .ToggleDspOpen { index: i })
+                }
+                // Automation Mode selector (`Read` / `Latch` / `Touch` / `Write`).
+                v.row("auto_row", ui.Box { w: .Fill, gap: 4.0, align: .Center }) { mut v =>
+                    poraui.text(mut v, "auto_l", "Auto:", t, poraui.Text { size: 10.5, muted: true })
+                    poraui.toggle_button(mut v, "am_r", "Read", tr.automation == .Read, t, poraui.Button { variant: .Secondary, size: .Sm, radius: .Sm }, .SetTrackAutomation { index: i, mode: .Read })
+                    poraui.toggle_button(mut v, "am_l", "Latch", tr.automation == .Latch, t, poraui.Button { variant: .Secondary, size: .Sm, radius: .Sm }, .SetTrackAutomation { index: i, mode: .Latch })
+                    poraui.toggle_button(mut v, "am_t", "Touch", tr.automation == .Touch, t, poraui.Button { variant: .Secondary, size: .Sm, radius: .Sm }, .SetTrackAutomation { index: i, mode: .Touch })
+                    poraui.toggle_button(mut v, "am_w", "Write", tr.automation == .Write, t, poraui.Button { variant: .Secondary, size: .Sm, radius: .Sm }, .SetTrackAutomation { index: i, mode: .Write })
+                }
+                poraui.slider(mut v, "vol", "Gain (dB)", tr.volume_db.to_f32(), t, poraui.Slider { min: -36.0, max: 12.0, step: 1.0, width: sl_w }) { db => .SetAudioTrackVolume { index: i, db } }
+                poraui.slider(mut v, "pan", "Pan", tr.pan.to_f32(), t, poraui.Slider { min: -1.0, max: 1.0, step: 0.1, width: sl_w }) { pan => .SetAudioTrackPan { index: i, pan } }
+
+                // Collapsible Per-Track DSP Effects Rack.
+                if dsp_open {
+                    poraui.separator(mut v, "dsp_sep", .Horizontal, t)
+                    v.col("dsp_rack", ui.Box { w: .Fill, gap: 5.0 }) { mut v =>
+                        poraui.switch(mut v, "eq_en", "3-Band Parametric EQ", tr.dsp.eq_enabled, t, poraui.Choice { size: .Sm }, .ToggleDspSwitch { index: i, slot: 0 })
+                        poraui.slider(mut v, "eq_lo", "EQ Low (dB)", tr.dsp.eq_low_db.to_f32(), t, poraui.Slider { min: -12.0, max: 12.0, step: 1.0, width: sl_w }) { value => .SetDspParam { index: i, param: 0, value } }
+                        poraui.slider(mut v, "eq_md", "EQ Mid (dB)", tr.dsp.eq_mid_db.to_f32(), t, poraui.Slider { min: -12.0, max: 12.0, step: 1.0, width: sl_w }) { value => .SetDspParam { index: i, param: 1, value } }
+                        poraui.slider(mut v, "eq_hi", "EQ High (dB)", tr.dsp.eq_high_db.to_f32(), t, poraui.Slider { min: -12.0, max: 12.0, step: 1.0, width: sl_w }) { value => .SetDspParam { index: i, param: 2, value } }
+                        poraui.slider(mut v, "hp_hz", "High-Pass Filter (Hz)", tr.dsp.high_pass_hz.to_f32(), t, poraui.Slider { min: 0.0, max: 300.0, step: 10.0, width: sl_w }) { value => .SetDspParam { index: i, param: 3, value } }
+                        v.row("dsp_sw1", ui.Box { w: .Fill, gap: 8.0 }) { mut v =>
+                            poraui.switch(mut v, "cmp_en", "Compressor", tr.dsp.comp_enabled, t, poraui.Choice { size: .Sm }, .ToggleDspSwitch { index: i, slot: 1 })
+                            poraui.switch(mut v, "lim_en", "True-Peak Limiter", tr.dsp.limiter_enabled, t, poraui.Choice { size: .Sm }, .ToggleDspSwitch { index: i, slot: 2 })
+                        }
+                        poraui.slider(mut v, "cmp_th", "Comp Threshold (dB)", tr.dsp.comp_threshold_db.to_f32(), t, poraui.Slider { min: -36.0, max: 0.0, step: 1.0, width: sl_w }) { value => .SetDspParam { index: i, param: 4, value } }
+                        v.row("dsp_sw2", ui.Box { w: .Fill, gap: 8.0 }) { mut v =>
+                            poraui.switch(mut v, "rev_en", "Reverb", tr.dsp.reverb_enabled, t, poraui.Choice { size: .Sm }, .ToggleDspSwitch { index: i, slot: 3 })
+                            poraui.switch(mut v, "dly_en", "Delay", tr.dsp.delay_enabled, t, poraui.Choice { size: .Sm }, .ToggleDspSwitch { index: i, slot: 4 })
+                        }
+                        poraui.switch(mut v, "cp_xf", "Constant-Power Crossfades", tr.dsp.const_power_xfade, t, poraui.Choice { size: .Sm }, .ToggleDspSwitch { index: i, slot: 5 })
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// Render the Text / Titles & Captions (SRT/WebVTT) browser tab in the left docked pane.
+pub fn draw_text_captions_browser(s: Model, mut v: ui.View<Msg>) {
+    let t = s.theme
+    if s.session.project.sequences.len() == 0 { return }
+    let seq = s.session.project.sequences[s.session.seq_idx()].clone()
+    let fps = seq.settings.fps
+
+    v.scroll("txt_scroll", ui.Box { w: .Fill, h: .Fill, gap: 8.0 }) { mut v =>
+        // 1. Live Title Graphic Editor.
+        poraui.card(mut v, "title_card", t, poraui.Card { level: .Secondary, padding: 8.0, gap: 6.0 }) { mut v =>
+            v.row("th", ui.Box { w: .Fill, align: .Center, justify: .SpaceBetween }) { mut v =>
+                poraui.text(mut v, "tt", "Title Graphic", t, poraui.Text { size: 12.0, face: ui.FACE_SEMIBOLD })
+                poraui.button(mut v, "new_tit", "+ Title", t, poraui.Button { variant: .Secondary, size: .Sm, radius: .Sm, inset: .Some(6.0) }, .AddGenerator { kind: .Title })
+            }
+            poraui.input(mut v, "tit_in", "Headline text…", s.title_edit_text, t, poraui.Input { size: .Sm }) { move text => .SetTitleText { text } }
+            poraui.input(mut v, "sub_in", "Subtitle / Lower third…", s.subtitle_edit_text, t, poraui.Input { size: .Sm }) { move text => .SetSubtitleText { text } }
+            poraui.button(mut v, "apply_tit", "Apply to Title Card", t, poraui.Button { variant: .Primary, size: .Sm, radius: .Sm, full_width: true }, .ApplyTitleEdit)
+        }
+
+        // 2. Caption / Subtitle Track (SRT & WebVTT + Burn-in toggle).
+        poraui.card(mut v, "cap_card", t, poraui.Card { level: .Secondary, padding: 8.0, gap: 6.0 }) { mut v =>
+            v.row("ch", ui.Box { w: .Fill, align: .Center, justify: .SpaceBetween }) { mut v =>
+                poraui.text(mut v, "ct", "Captions (${seq.captions.len()})", t, poraui.Text { size: 12.0, face: ui.FACE_SEMIBOLD })
+                poraui.switch(mut v, "burn_sw", "Burn-In", seq.burn_captions, t, poraui.Choice { size: .Sm }, .ToggleBurnCaptions)
+            }
+            v.row("cap_add_row", ui.Box { w: .Fill, gap: 4.0 }) { mut v =>
+                poraui.input(mut v, "cap_in", "Subtitle text at playhead…", s.new_caption_text, t, poraui.Input { size: .Sm }) { move text => .SetNewCaptionText { text } }
+                poraui.button(mut v, "cap_add", "+", t, poraui.Button { variant: .Primary, size: .Sm, radius: .Sm, inset: .Some(8.0) }, .AddCaptionAtPlayhead)
+            }
+            v.row("cap_io_row", ui.Box { w: .Fill, gap: 4.0 }) { mut v =>
+                poraui.button(mut v, "exp_srt", "Export SRT", t, poraui.Button { variant: .Secondary, size: .Sm, radius: .Sm, inset: .Some(6.0) }, .ExportCaptionsSrt)
+                poraui.button(mut v, "exp_vtt", "Export VTT", t, poraui.Button { variant: .Secondary, size: .Sm, radius: .Sm, inset: .Some(6.0) }, .ExportCaptionsVtt)
+                poraui.button(mut v, "imp_cap", "Import", t, poraui.Button { variant: .Ghost, size: .Sm, radius: .Sm, inset: .Some(6.0) }, .ImportCaptions)
+            }
+            for i in 0..seq.captions.len() {
+                let cap = seq.captions[i].clone()
+                let t0 = film_time.format_timecode(cap.start_tick, fps, seq.settings.drop_frame)
+                let t1 = film_time.format_timecode(cap.end_tick, fps, seq.settings.drop_frame)
+                v.row("cap_$i", ui.Box { w: .Fill, align: .Center, gap: 4.0 }) { mut v =>
+                    poraui.chip(mut v, "tc", "$t0", t, poraui.Chip { size: .Sm, color: .Accent })
+                    poraui.text(mut v, "tx", cap.text, t, poraui.Text { size: 10.5, width: .Fill })
+                    poraui.button(mut v, "go", "Go", t, poraui.Button { variant: .Ghost, size: .Sm, radius: .Sm, inset: .Some(4.0) }, .JumpToTick { tick: cap.start_tick })
+                    poraui.button(mut v, "del", "Delete caption", t, poraui.Button { variant: .Ghost, size: .Sm, radius: .Sm, icon: .Some(.Trash2), icon_only: true, icon_size: .Some(12.0) }, .RemoveCaption { id: cap.id })
+                }
+                let _ = t1
+            }
+        }
+    }
+}

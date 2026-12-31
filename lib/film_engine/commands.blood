@@ -667,6 +667,45 @@ pub fn Session.execute(mut s: Session, id: str, params_json: str = "{}") -> str 
             }
             otio
         }
+        "markers.exportCsv" => {
+            let p = decode_params<OptPathParams>(params_json)?
+            let csv = film_io.export_markers_csv(s.project, s.seq_idx()) catch {
+                film_io.IoError { detail } => fail EngineError { detail }
+            }
+            if p.path is .Some(out_path) {
+                let bytes = film_io.write_text_file(out_path, csv) catch {
+                    film_io.IoError { detail } => fail EngineError { detail }
+                }
+                return "{\"path\":${std.json.encode(out_path)},\"bytes\":$bytes}"
+            }
+            "{\"csv\":${std.json.encode(csv)}}"
+        }
+        "captions.exportSrt" => {
+            let p = decode_params<OptPathParams>(params_json)?
+            let srt = film_io.export_srt(s.project, s.seq_idx()) catch {
+                film_io.IoError { detail } => fail EngineError { detail }
+            }
+            if p.path is .Some(out_path) {
+                let bytes = film_io.write_text_file(out_path, srt) catch {
+                    film_io.IoError { detail } => fail EngineError { detail }
+                }
+                return "{\"path\":${std.json.encode(out_path)},\"bytes\":$bytes}"
+            }
+            "{\"srt\":${std.json.encode(srt)}}"
+        }
+        "captions.exportVtt" => {
+            let p = decode_params<OptPathParams>(params_json)?
+            let vtt = film_io.export_vtt(s.project, s.seq_idx()) catch {
+                film_io.IoError { detail } => fail EngineError { detail }
+            }
+            if p.path is .Some(out_path) {
+                let bytes = film_io.write_text_file(out_path, vtt) catch {
+                    film_io.IoError { detail } => fail EngineError { detail }
+                }
+                return "{\"path\":${std.json.encode(out_path)},\"bytes\":$bytes}"
+            }
+            "{\"vtt\":${std.json.encode(vtt)}}"
+        }
         other => fail EngineError { detail: "unknown command: $other" }
     }
 }

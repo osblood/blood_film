@@ -114,7 +114,8 @@ priv fn composite_layer(
     let scale = tr.scale_at(local_tick)
     let off_x = tr.pos_x_at(local_tick) * dst.width.to_f64()
     let off_y = tr.pos_y_at(local_tick) * dst.height.to_f64()
-    let rot_rad = tr.rotation_deg * (3.141592653589793 / 180.0)
+    let rot_deg = tr.rotation_at(local_tick)
+    let rot_rad = rot_deg * (3.141592653589793 / 180.0)
     let cos_r = std.f64.cos(-rot_rad)
     let sin_r = std.f64.sin(-rot_rad)
     let cx = dst.width.to_f64() * 0.5
@@ -122,12 +123,18 @@ priv fn composite_layer(
     let w = dst.width.to_u64()
     let h = dst.height.to_u64()
     let inv_scale = if scale > 0.001 { 1.0 / scale } else { 1.0 }
-    let identity_xform = std.f64.abs(scale - 1.0) < 0.0005 && std.f64.abs(off_x) < 0.25 && std.f64.abs(off_y) < 0.25 && std.f64.abs(tr.rotation_deg) < 0.05
+    let identity_xform = std.f64.abs(scale - 1.0) < 0.0005 && std.f64.abs(off_x) < 0.25 && std.f64.abs(off_y) < 0.25 && std.f64.abs(rot_deg) < 0.05
+    let ct = std.num.clamp(tr.crop_top, 0.0, 0.48)
+    let cb = 1.0 - std.num.clamp(tr.crop_bottom, 0.0, 0.48)
+    let cl = std.num.clamp(tr.crop_left, 0.0, 0.48)
+    let cr = 1.0 - std.num.clamp(tr.crop_right, 0.0, 0.48)
 
     for y in 0..h {
         let ny = y.to_f64() / std.num.max(1.0, (h - 1).to_f64())
+        if ny < ct || ny > cb { continue }
         for x in 0..w {
             let nx = x.to_f64() / std.num.max(1.0, (w - 1).to_f64())
+            if nx < cl || nx > cr { continue }
             // Check directional wipe mask.
             let visible = match trans_kind {
                 .WipeLeft => nx <= trans_u
@@ -157,18 +164,20 @@ priv fn composite_layer(
             let sa = (src.rgba[si + 3].to_f64() / 255.0) * eff_op
             if sa <= 0.001 { continue }
             let di = (y * w + x) * 4
-            if sa >= 0.999 {
-                dst.rgba[di] = src.rgba[si]
-                dst.rgba[di + 1] = src.rgba[si + 1]
-                dst.rgba[di + 2] = src.rgba[si + 2]
-                dst.rgba[di + 3] = 255u8
-            } else {
-                let inv = 1.0 - sa
-                dst.rgba[di] = std.num.clamp(src.rgba[si].to_f64() * sa + dst.rgba[di].to_f64() * inv, 0.0, 255.0).to_u8()
-                dst.rgba[di + 1] = std.num.clamp(src.rgba[si + 1].to_f64() * sa + dst.rgba[di + 1].to_f64() * inv, 0.0, 255.0).to_u8()
-                dst.rgba[di + 2] = std.num.clamp(src.rgba[si + 2].to_f64() * sa + dst.rgba[di + 2].to_f64() * inv, 0.0, 255.0).to_u8()
-                dst.rgba[di + 3] = 255u8
+            let inv = 1.0 - sa
+            for ch in 0..3u64 {
+                let sf = src.rgba[si + ch].to_f64() / 255.0
+                let df = dst.rgba[di + ch].to_f64() / 255.0
+                let blended = match tr.blend_mode {
+                    .Normal => sf
+                    .Multiply => sf * df
+                    .Screen => 1.0 - (1.0 - sf) * (1.0 - df)
+                    .Overlay => if df < 0.5 { 2.0 * sf * df } else { 1.0 - 2.0 * (1.0 - sf) * (1.0 - df) }
+                    .Add => std.num.clamp(sf + df, 0.0, 1.0)
+                }
+                dst.rgba[di + ch] = std.num.clamp((blended * sa + df * inv) * 255.0, 0.0, 255.0).to_u8()
             }
+            dst.rgba[di + 3] = 255u8
         }
     }
 }
@@ -222,6 +231,21 @@ pub fn render_frame(project: film_project.Project, seq_idx: u64, tick: i64, widt
             }
             let (clip_fb, opacity, trans_kind, trans_u) = eval_clip(project, clip, w, h, tick)
             composite_layer(mut canvas, clip_fb, clip.transform, local_tick, opacity, trans_kind, trans_u)
+        }
+    }
+    // Optional broadcast subtitle burn-in when enabled on the sequence.
+    if seq.burn_captions {
+        for cap in seq.captions {
+            if tick >= cap.start_tick && tick < cap.end_tick && !cap.text.is_empty() {
+                let overlay = generate_title_card(
+                    w, h, cap.text, "",
+                    film_project.ColorU8 { r: 10, g: 12, b: 16, a: 215 },
+                    film_project.ColorU8 { r: 59, g: 130, b: 246, a: 255 }
+                )
+                let cap_tr = film_project.Transform { pos_y: 0.14 }
+                composite_layer(mut canvas, overlay, cap_tr, 0, 0.95, .None, 1.0)
+                break
+            }
         }
     }
     move canvas

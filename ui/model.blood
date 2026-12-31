@@ -14,7 +14,7 @@ pub const SCOPE_H: u32 = 152
 pub const VEC_SIZE: u32 = 152
 pub const WHEEL_SIZE: u32 = 76
 
-pub const SCENES: [str; 7] = ["timeline", "empty", "color_grade", "audio_mix", "export", "new_project", "export_modal"]
+pub const SCENES: [str; 9] = ["timeline", "empty", "color_grade", "audio_mix", "export", "new_project", "export_modal", "effects", "shortcuts"]
 
 /// Far-left timeline editing tools.
 @derive(Copy, Eq)
@@ -69,6 +69,7 @@ pub enum ActiveModal {
     SaveProject
     ImportMedia
     ExportModal
+    Shortcuts
 }
 
 /// Pending host filesystem operation executed on the next `ui_debug.run_with_window` turn.
@@ -78,6 +79,10 @@ pub enum DiskOp {
     OpenProject { path: str }
     SaveProject { path: str }
     ImportMediaFile { path: str }
+    ExportMarkersCsv { path: str }
+    ExportCaptionsSrt { path: str }
+    ExportCaptionsVtt { path: str }
+    ImportCaptionsFile { path: str }
     RunExport
 }
 
@@ -136,6 +141,66 @@ pub enum Msg {
     SelectMedia { media_id: u64 }
     AddGenerator { kind: film_project.MediaKind }
     PlaceMedia { media_id: u64 }
+    /// Three-Point Editing & Trim Controls
+    InsertMedia { media_id: u64 }
+    OverwriteMedia { media_id: u64 }
+    LiftRange
+    ExtractRange
+    RippleTrimEdge { trim_head: bool }
+    CloseGap
+    NudgeSelected { frames: i64 }
+    DuplicateSelected
+    ToggleClipEnabled
+    SetClipSpeed { pct: f32 }
+    /// Blend mode, Crop & Keyframes
+    SetBlendMode { mode: film_project.BlendMode }
+    SetClipCrop { side: u64, value: f32 }
+    SelectKfParam { param: u64 }
+    KeyframeToggleAtPlayhead
+    KeyframeStep { dir: i64 }
+    KfChartEvent { event: poraui.ChartEvent }
+    /// Markers CSV & Titles / Captions (SRT/WebVTT)
+    ExportMarkersCsv
+    SetTitleText { text: str }
+    SetSubtitleText { text: str }
+    ApplyTitleEdit
+    ToggleBurnCaptions
+    SetNewCaptionText { text: str }
+    AddCaptionAtPlayhead
+    RemoveCaption { id: u64 }
+    ExportCaptionsSrt
+    ExportCaptionsVtt
+    ImportCaptions
+    /// Audio DSP Rack, Automation & Normalize
+    NormalizeAudio
+    ToggleDspOpen { index: u64 }
+    SetTrackAutomation { index: u64, mode: film_project.AutomationMode }
+    ToggleDspSwitch { index: u64, slot: u64 }
+    SetDspParam { index: u64, param: u64, value: f32 }
+    /// Complete 6-Section Lumetri Color Grading
+    ToggleColorSection { section: u64 }
+    ToggleColorOpen { section: u64 }
+    SetHighlights { value: f32 }
+    SetShadows { value: f32 }
+    SetWhites { value: f32 }
+    SetBlacks { value: f32 }
+    SetLookIntensity { value: f32 }
+    SetFadedFilm { value: f32 }
+    SetVibrance { value: f32 }
+    SetCurveLift { value: f32 }
+    SetCurveMid { value: f32 }
+    SetCurveGain { value: f32 }
+    CurveChartEvent { event: poraui.ChartEvent }
+    ToggleHslMatte
+    SetHslHueCenter { value: f32 }
+    SetHslHueRange { value: f32 }
+    SetHslSatMin { value: f32 }
+    SetHslLumaMin { value: f32 }
+    SetHslShiftHue { value: f32 }
+    SetHslShiftSat { value: f32 }
+    SetVignetteMidpoint { value: f32 }
+    SetVignetteRoundness { value: f32 }
+    SetVignetteFeather { value: f32 }
     /// Timeline selection & track controls
     SelectClip { clip_id: u64 }
     ToggleVideoTrackVisible { index: u64 }
@@ -230,6 +295,27 @@ pub struct Model {
     pub fx_trans_open: bool = true
     pub fx_looks_open: bool = true
     pub fx_video_open: bool = true
+    /// 6-Section Lumetri Color panel disclosure states.
+    pub col_basic_open: bool = false
+    pub col_creative_open: bool = true
+    pub col_curves_open: bool = true
+    pub col_wheels_open: bool = true
+    pub col_hsl_open: bool = false
+    pub col_vignette_open: bool = false
+    /// PoraUI Charts for RGB Tone Curve and Effect Controls Keyframe Value Graph.
+    pub curve_chart: poraui.ChartData
+    pub curve_chart_state: poraui.ChartState = poraui.ChartState.new()
+    pub kf_param: u64 = 0
+    pub kf_chart: poraui.ChartData
+    pub kf_chart_state: poraui.ChartState = poraui.ChartState.new()
+    /// Per-track Audio DSP Rack disclosure flags.
+    pub dsp_open_0: bool = true
+    pub dsp_open_1: bool = false
+    /// Text / Titles & Captions live editor state.
+    pub title_edit_text: str = "BLOOD FILM"
+    pub subtitle_edit_text: str = "NATIVE NLE STUDIO"
+    pub new_caption_text: str = ""
+    pub caption_path: str = "target/captions.srt"
 
     /// Active PoraUI modal & Command Palette state.
     pub active_modal: ActiveModal = .None
@@ -330,6 +416,8 @@ pub fn Model.from_session(move session: film_engine.Session, dark: bool) -> Mode
         tool_keys: move tk
         selected_media_id: first_media
         palette: build_command_palette()
+        curve_chart: make_curve_chart_data(0.0, 0.5, 1.0)
+        kf_chart: make_kf_chart_data()
         preview: film_render.FrameBuffer.black(PREVIEW_W, PREVIEW_H)
         source_preview: film_render.FrameBuffer.black(PREVIEW_W, PREVIEW_H)
         luma_scope_fb: film_render.FrameBuffer.black(SCOPE_W, SCOPE_H)
@@ -409,6 +497,8 @@ pub fn Model.refresh_preview(mut m: Model) {
         let buf = film_render.mix_audio(m.session.project, si, tick, slice_dur)
         m.meters = film_render.measure_audio(buf)
     }
+    refresh_curve_chart(mut m)
+    refresh_kf_chart(mut m)
     m.frame_dirty = true
 }
 
@@ -453,6 +543,26 @@ pub fn scene(name: str, dark: bool) -> Model {
             let s = film_engine.Session.demo()
             let m = Model.from_session(move s, dark)
             m.active_modal = .ExportModal
+            move m
+        }
+        "effects" => {
+            let s = film_engine.Session.demo()
+            s.workspace = .Edit
+            let m = Model.from_session(move s, dark)
+            m.workspace_tab = 0
+            m.left_tab = 3
+            m.center_tab = 1
+            // Select V2 title clip (which has opacity keyframes!) so the Keyframe Value Graph pops.
+            if m.session.project.sequences[0].video_tracks.len() > 1 && m.session.project.sequences[0].video_tracks[1].clips.len() > 0 {
+                m.session.selected_clip_id = .Some(m.session.project.sequences[0].video_tracks[1].clips[0].id)
+                m.refresh_preview()
+            }
+            move m
+        }
+        "shortcuts" => {
+            let s = film_engine.Session.demo()
+            let m = Model.from_session(move s, dark)
+            m.active_modal = .Shortcuts
             move m
         }
         _ => {
@@ -865,6 +975,396 @@ pub fn apply_msg(mut s: Model, msg: Msg, mut cmds: ui.Cmds<Msg>) {
                 }
             }
         }
+        .InsertMedia { media_id } => {
+            if s.session.project.find_media(media_id) is .Some(media) {
+                s.session.begin_edit("Insert ${media.name}")
+                let track = if media.kind.is_audio() { "A1" } else if media.kind == .Title { "V2" } else { "V1" }
+                let start = s.session.playhead()
+                let dur = std.num.min(media.duration_ticks, film_time.TICKS_PER_SECOND * 3)
+                let cid = s.session.project.insert_clip(track, media_id, start, dur, 0, if media.kind.is_audio() { "green" } else { "blue" }) ?? 0
+                if cid > 0 {
+                    s.session.selected_clip_id = .Some(cid)
+                    s.push_toast("Inserted ${media.name} (,)", "Rippled downstream clips on $track", .Success)
+                    s.refresh_preview()
+                }
+            }
+        }
+        .OverwriteMedia { media_id } => {
+            if s.session.project.find_media(media_id) is .Some(media) {
+                s.session.begin_edit("Overwrite ${media.name}")
+                let track = if media.kind.is_audio() { "A1" } else if media.kind == .Title { "V2" } else { "V1" }
+                let start = s.session.playhead()
+                let dur = std.num.min(media.duration_ticks, film_time.TICKS_PER_SECOND * 3)
+                let cid = s.session.project.add_clip(track, media_id, start, dur, 0, if media.kind.is_audio() { "green" } else { "blue" }) ?? 0
+                if cid > 0 {
+                    s.session.selected_clip_id = .Some(cid)
+                    s.push_toast("Overwrote ${media.name} (.)", "Placed on $track", .Accent)
+                    s.refresh_preview()
+                }
+            }
+        }
+        .LiftRange => {
+            if s.session.project.sequences.len() > 0 {
+                let seq = s.session.project.sequences[s.session.seq_idx()].clone()
+                let t0 = seq.mark_in ?? seq.playhead_tick
+                let t1 = seq.mark_out ?? (t0 + film_time.TICKS_PER_SECOND)
+                if t1 > t0 {
+                    s.session.begin_edit("Lift Range")
+                    let _ = s.session.project.lift_or_extract(t0, t1, false) ?? ()
+                    s.push_toast("Lifted In–Out range (;)", "Gap preserved", .Warning)
+                    s.refresh_preview()
+                }
+            }
+        }
+        .ExtractRange => {
+            if s.session.project.sequences.len() > 0 {
+                let seq = s.session.project.sequences[s.session.seq_idx()].clone()
+                let t0 = seq.mark_in ?? seq.playhead_tick
+                let t1 = seq.mark_out ?? (t0 + film_time.TICKS_PER_SECOND)
+                if t1 > t0 {
+                    s.session.begin_edit("Extract Range")
+                    let _ = s.session.project.lift_or_extract(t0, t1, true) ?? ()
+                    s.push_toast("Extracted In–Out range (')", "Gap rippled closed", .Warning)
+                    s.refresh_preview()
+                }
+            }
+        }
+        .RippleTrimEdge { trim_head } => {
+            if s.active_clip() is .Some(c) {
+                let t = s.session.playhead()
+                s.session.begin_edit(if trim_head { "Ripple Trim Left (Q)" } else { "Ripple Trim Right (W)" })
+                if (s.session.project.ripple_trim_to_playhead(c.id, t, trim_head) ?? false) {
+                    s.push_toast(if trim_head { "Ripple trimmed head (Q)" } else { "Ripple trimmed tail (W)" }, c.name, .Success)
+                    s.refresh_preview()
+                } else {
+                    let _ = s.session.undo()
+                    s.push_toast("Place playhead inside clip to ripple trim", "", .Warning)
+                }
+            }
+        }
+        .CloseGap => {
+            s.session.begin_edit("Close Gap")
+            if (s.session.project.close_gap_at(s.session.playhead()) ?? false) {
+                s.push_toast("Closed timeline gap", "", .Success)
+                s.refresh_preview()
+            } else {
+                let _ = s.session.undo()
+                s.push_toast("No gap under playhead", "", .Default)
+            }
+        }
+        .NudgeSelected { frames } => {
+            if s.active_clip() is .Some(c) {
+                let fps = s.session.settings().fps
+                let next_start = std.num.max(0i64, c.start_tick + fps.tick_of(frames))
+                s.session.begin_edit("Nudge ${c.name} ${frames}f")
+                let _ = s.session.project.move_clip(c.id, next_start) ?? ()
+                s.push_toast("Nudged ${c.name}", "${frames} frames", .Accent)
+                s.refresh_preview()
+            }
+        }
+        .DuplicateSelected => {
+            if s.active_clip() is .Some(c) {
+                s.session.begin_edit("Duplicate ${c.name}")
+                let new_id = s.session.project.duplicate_clip(c.id) ?? 0
+                if new_id > 0 {
+                    s.session.selected_clip_id = .Some(new_id)
+                    s.push_toast("Duplicated ${c.name}", "", .Success)
+                    s.refresh_preview()
+                }
+            }
+        }
+        .ToggleClipEnabled => {
+            if s.active_clip() is .Some(c) {
+                c.enabled = !c.enabled
+                let _ = s.session.project.update_clip(move c) ?? false
+                s.session.dirty = true
+                s.refresh_preview()
+            }
+        }
+        .SetClipSpeed { pct } => {
+            if s.active_clip() is .Some(c) {
+                c.speed = std.num.clamp(pct.to_f64() / 100.0, 0.25, 4.0)
+                let _ = s.session.project.update_clip(move c) ?? false
+                s.session.dirty = true
+                s.refresh_preview()
+            }
+        }
+        .SetBlendMode { mode } => {
+            if s.active_clip() is .Some(c) {
+                c.transform.blend_mode = mode
+                let _ = s.session.project.update_clip(move c) ?? false
+                s.session.dirty = true
+                s.refresh_preview()
+            }
+        }
+        .SetClipCrop { side, value } => {
+            if s.active_clip() is .Some(c) {
+                let v = std.num.clamp(value.to_f64(), 0.0, 0.45)
+                match side {
+                    0 => c.transform.crop_top = v
+                    1 => c.transform.crop_bottom = v
+                    2 => c.transform.crop_left = v
+                    _ => c.transform.crop_right = v
+                }
+                let _ = s.session.project.update_clip(move c) ?? false
+                s.session.dirty = true
+                s.refresh_preview()
+            }
+        }
+        .SelectKfParam { param } => {
+            s.kf_param = param
+            refresh_kf_chart(mut s)
+        }
+        .KeyframeToggleAtPlayhead => {
+            if s.active_clip() is .Some(c) {
+                let local = std.num.clamp(s.session.playhead() - c.start_tick, 0i64, c.duration_ticks)
+                s.session.begin_edit("Keyframe")
+                match s.kf_param {
+                    1 => {
+                        let cur = c.transform.scale_at(local)
+                        c.transform.scale_keys.set(local, cur, .EaseInOut)
+                    }
+                    2 => {
+                        let cur = c.transform.pos_x_at(local)
+                        c.transform.pos_x_keys.set(local, cur, .EaseInOut)
+                    }
+                    3 => {
+                        let cur = c.transform.pos_y_at(local)
+                        c.transform.pos_y_keys.set(local, cur, .EaseInOut)
+                    }
+                    4 => {
+                        let cur = c.transform.rotation_at(local)
+                        c.transform.rotation_keys.set(local, cur, .EaseInOut)
+                    }
+                    _ => {
+                        let cur = c.transform.opacity_at(local)
+                        c.transform.opacity_keys.set(local, cur, .EaseInOut)
+                    }
+                }
+                let _ = s.session.project.update_clip(move c) ?? false
+                s.push_toast("Keyframe added ◆", "", .Accent)
+                s.refresh_preview()
+            }
+        }
+        .KeyframeStep { dir } => {
+            if s.active_clip() is .Some(c) {
+                let local = s.session.playhead() - c.start_tick
+                let track = match s.kf_param {
+                    1 => c.transform.scale_keys.clone()
+                    2 => c.transform.pos_x_keys.clone()
+                    3 => c.transform.pos_y_keys.clone()
+                    4 => c.transform.rotation_keys.clone()
+                    _ => c.transform.opacity_keys.clone()
+                }
+                let target: Option<i64> = .None
+                if dir > 0 {
+                    for k in track.keys {
+                        if k.tick > local { target = .Some(k.tick); break }
+                    }
+                } else {
+                    for k in track.keys {
+                        if k.tick < local { target = .Some(k.tick) }
+                    }
+                }
+                if target is .Some(kt) && s.session.project.sequences.len() > 0 {
+                    s.session.project.sequences[s.session.seq_idx()].playhead_tick = c.start_tick + kt
+                    s.refresh_preview()
+                }
+            }
+        }
+        .KfChartEvent { event } => s.kf_chart_state.apply(event)
+        .ExportMarkersCsv => {
+            s.pending_disk_op = .Some(.ExportMarkersCsv { path: "target/markers.csv" })
+            s.push_toast("Exporting Markers CSV…", "target/markers.csv", .Accent)
+        }
+        .SetTitleText { text } => s.title_edit_text = text.clone()
+        .SetSubtitleText { text } => s.subtitle_edit_text = text.clone()
+        .ApplyTitleEdit => {
+            let applied = for i in 0..s.session.project.media.len() {
+                if s.session.project.media[i].kind == .Title {
+                    s.session.begin_edit("Edit Title Text")
+                    let mid = s.session.project.media[i].id
+                    let _ = s.session.project.update_media_title(mid, s.title_edit_text, s.subtitle_edit_text)
+                    break true
+                }
+            } else { false }
+            if applied {
+                s.push_toast("Updated Title Card", s.title_edit_text.clone(), .Success)
+                s.refresh_thumbs()
+                s.refresh_preview()
+            }
+        }
+        .ToggleBurnCaptions => {
+            if s.session.project.sequences.len() > 0 {
+                let si = s.session.seq_idx()
+                let cur = s.session.project.sequences[si].burn_captions
+                s.session.project.sequences[si].burn_captions = !cur
+                s.refresh_preview()
+            }
+        }
+        .SetNewCaptionText { text } => s.new_caption_text = text.clone()
+        .AddCaptionAtPlayhead => {
+            let txt = if s.new_caption_text.trim().is_empty() { "New Caption" } else { s.new_caption_text.trim() }
+            let t0 = s.session.playhead()
+            s.session.begin_edit("Add Caption")
+            let _ = s.session.project.add_caption(t0, t0 + film_time.TICKS_PER_SECOND * 2, txt) ?? 0
+            s.new_caption_text = ""
+            s.push_toast("Added caption cue", "", .Success)
+            s.refresh_preview()
+        }
+        .RemoveCaption { id } => {
+            s.session.begin_edit("Remove Caption")
+            let _ = s.session.project.remove_caption(id) ?? false
+            s.refresh_preview()
+        }
+        .ExportCaptionsSrt => {
+            s.pending_disk_op = .Some(.ExportCaptionsSrt { path: "target/captions.srt" })
+            s.push_toast("Exporting SRT…", "target/captions.srt", .Accent)
+        }
+        .ExportCaptionsVtt => {
+            s.pending_disk_op = .Some(.ExportCaptionsVtt { path: "target/captions.vtt" })
+            s.push_toast("Exporting WebVTT…", "target/captions.vtt", .Accent)
+        }
+        .ImportCaptions => {
+            s.pending_disk_op = .Some(.ImportCaptionsFile { path: s.caption_path.clone() })
+            s.push_toast("Importing Captions…", s.caption_path.clone(), .Accent)
+        }
+        .NormalizeAudio => {
+            if s.session.project.sequences.len() > 0 {
+                let si = s.session.seq_idx()
+                let cur_db = std.f32.clamp(s.meters.peak_db, -48.0, 0.0)
+                let delta = std.num.clamp((-14.0 - cur_db.to_f64()), -18.0, 12.0)
+                s.session.begin_edit("Normalize -14 LUFS")
+                for i in 0..s.session.project.sequences[si].audio_tracks.len() {
+                    let v = std.num.clamp(s.session.project.sequences[si].audio_tracks[i].volume_db + delta, -36.0, 12.0)
+                    s.session.project.sequences[si].audio_tracks[i].volume_db = v
+                }
+                s.push_toast("Normalized mix to -14 LUFS", "", .Success)
+                s.refresh_preview()
+            }
+        }
+        .ToggleDspOpen { index } => {
+            if index == 0 { s.dsp_open_0 = !s.dsp_open_0 } else { s.dsp_open_1 = !s.dsp_open_1 }
+        }
+        .SetTrackAutomation { index, mode } => {
+            let si = s.session.seq_idx()
+            if s.session.project.sequences.len() > 0 && index < s.session.project.sequences[si].audio_tracks.len() {
+                s.session.project.sequences[si].audio_tracks[index].automation = mode
+            }
+        }
+        .ToggleDspSwitch { index, slot } => {
+            let si = s.session.seq_idx()
+            if s.session.project.sequences.len() > 0 && index < s.session.project.sequences[si].audio_tracks.len() {
+                match slot {
+                    0 => s.session.project.sequences[si].audio_tracks[index].dsp.eq_enabled = !s.session.project.sequences[si].audio_tracks[index].dsp.eq_enabled
+                    1 => s.session.project.sequences[si].audio_tracks[index].dsp.comp_enabled = !s.session.project.sequences[si].audio_tracks[index].dsp.comp_enabled
+                    2 => s.session.project.sequences[si].audio_tracks[index].dsp.limiter_enabled = !s.session.project.sequences[si].audio_tracks[index].dsp.limiter_enabled
+                    3 => s.session.project.sequences[si].audio_tracks[index].dsp.reverb_enabled = !s.session.project.sequences[si].audio_tracks[index].dsp.reverb_enabled
+                    4 => s.session.project.sequences[si].audio_tracks[index].dsp.delay_enabled = !s.session.project.sequences[si].audio_tracks[index].dsp.delay_enabled
+                    _ => s.session.project.sequences[si].audio_tracks[index].dsp.const_power_xfade = !s.session.project.sequences[si].audio_tracks[index].dsp.const_power_xfade
+                }
+                s.refresh_preview()
+            }
+        }
+        .SetDspParam { index, param, value } => {
+            let si = s.session.seq_idx()
+            if s.session.project.sequences.len() > 0 && index < s.session.project.sequences[si].audio_tracks.len() {
+                let v = value.to_f64()
+                match param {
+                    0 => { s.session.project.sequences[si].audio_tracks[index].dsp.eq_enabled = true; s.session.project.sequences[si].audio_tracks[index].dsp.eq_low_db = v }
+                    1 => { s.session.project.sequences[si].audio_tracks[index].dsp.eq_enabled = true; s.session.project.sequences[si].audio_tracks[index].dsp.eq_mid_db = v }
+                    2 => { s.session.project.sequences[si].audio_tracks[index].dsp.eq_enabled = true; s.session.project.sequences[si].audio_tracks[index].dsp.eq_high_db = v }
+                    3 => s.session.project.sequences[si].audio_tracks[index].dsp.high_pass_hz = v
+                    _ => { s.session.project.sequences[si].audio_tracks[index].dsp.comp_enabled = true; s.session.project.sequences[si].audio_tracks[index].dsp.comp_threshold_db = v }
+                }
+                s.refresh_preview()
+            }
+        }
+        .ToggleColorSection { section } => {
+            if s.active_clip() is .Some(c) {
+                match section {
+                    0 => c.grade.basic_enabled = !c.grade.basic_enabled
+                    1 => c.grade.creative_enabled = !c.grade.creative_enabled
+                    2 => c.grade.curves_enabled = !c.grade.curves_enabled
+                    3 => c.grade.wheels_enabled = !c.grade.wheels_enabled
+                    4 => c.grade.hsl_enabled = !c.grade.hsl_enabled
+                    _ => c.grade.vignette_enabled = !c.grade.vignette_enabled
+                }
+                let _ = s.session.project.update_clip(move c) ?? false
+                s.refresh_preview()
+            }
+        }
+        .ToggleColorOpen { section } => {
+            match section {
+                0 => s.col_basic_open = !s.col_basic_open
+                1 => s.col_creative_open = !s.col_creative_open
+                2 => s.col_curves_open = !s.col_curves_open
+                3 => s.col_wheels_open = !s.col_wheels_open
+                4 => s.col_hsl_open = !s.col_hsl_open
+                _ => s.col_vignette_open = !s.col_vignette_open
+            }
+        }
+        .SetHighlights { value } => {
+            if s.active_clip() is .Some(c) { c.grade.enabled = true; c.grade.highlights = value.to_f64(); let _ = s.session.project.update_clip(move c) ?? false; s.refresh_preview() }
+        }
+        .SetShadows { value } => {
+            if s.active_clip() is .Some(c) { c.grade.enabled = true; c.grade.shadows = value.to_f64(); let _ = s.session.project.update_clip(move c) ?? false; s.refresh_preview() }
+        }
+        .SetWhites { value } => {
+            if s.active_clip() is .Some(c) { c.grade.enabled = true; c.grade.whites = value.to_f64(); let _ = s.session.project.update_clip(move c) ?? false; s.refresh_preview() }
+        }
+        .SetBlacks { value } => {
+            if s.active_clip() is .Some(c) { c.grade.enabled = true; c.grade.blacks = value.to_f64(); let _ = s.session.project.update_clip(move c) ?? false; s.refresh_preview() }
+        }
+        .SetLookIntensity { value } => {
+            if s.active_clip() is .Some(c) { c.grade.enabled = true; c.grade.look_intensity = value.to_f64(); let _ = s.session.project.update_clip(move c) ?? false; s.refresh_preview() }
+        }
+        .SetFadedFilm { value } => {
+            if s.active_clip() is .Some(c) { c.grade.enabled = true; c.grade.faded_film = value.to_f64(); let _ = s.session.project.update_clip(move c) ?? false; s.refresh_preview() }
+        }
+        .SetVibrance { value } => {
+            if s.active_clip() is .Some(c) { c.grade.enabled = true; c.grade.vibrance = value.to_f64(); let _ = s.session.project.update_clip(move c) ?? false; s.refresh_preview() }
+        }
+        .SetCurveLift { value } => {
+            if s.active_clip() is .Some(c) { c.grade.enabled = true; c.grade.curves_enabled = true; c.grade.curve_lift = value.to_f64(); let _ = s.session.project.update_clip(move c) ?? false; s.refresh_preview() }
+        }
+        .SetCurveMid { value } => {
+            if s.active_clip() is .Some(c) { c.grade.enabled = true; c.grade.curves_enabled = true; c.grade.curve_mid = value.to_f64(); let _ = s.session.project.update_clip(move c) ?? false; s.refresh_preview() }
+        }
+        .SetCurveGain { value } => {
+            if s.active_clip() is .Some(c) { c.grade.enabled = true; c.grade.curves_enabled = true; c.grade.curve_gain = value.to_f64(); let _ = s.session.project.update_clip(move c) ?? false; s.refresh_preview() }
+        }
+        .CurveChartEvent { event } => s.curve_chart_state.apply(event)
+        .ToggleHslMatte => {
+            if s.active_clip() is .Some(c) { c.grade.enabled = true; c.grade.hsl_enabled = true; c.grade.hsl_show_matte = !c.grade.hsl_show_matte; let _ = s.session.project.update_clip(move c) ?? false; s.refresh_preview() }
+        }
+        .SetHslHueCenter { value } => {
+            if s.active_clip() is .Some(c) { c.grade.enabled = true; c.grade.hsl_enabled = true; c.grade.hsl_hue_center = value.to_f64(); let _ = s.session.project.update_clip(move c) ?? false; s.refresh_preview() }
+        }
+        .SetHslHueRange { value } => {
+            if s.active_clip() is .Some(c) { c.grade.enabled = true; c.grade.hsl_enabled = true; c.grade.hsl_hue_range = value.to_f64(); let _ = s.session.project.update_clip(move c) ?? false; s.refresh_preview() }
+        }
+        .SetHslSatMin { value } => {
+            if s.active_clip() is .Some(c) { c.grade.enabled = true; c.grade.hsl_enabled = true; c.grade.hsl_sat_min = value.to_f64(); let _ = s.session.project.update_clip(move c) ?? false; s.refresh_preview() }
+        }
+        .SetHslLumaMin { value } => {
+            if s.active_clip() is .Some(c) { c.grade.enabled = true; c.grade.hsl_enabled = true; c.grade.hsl_luma_min = value.to_f64(); let _ = s.session.project.update_clip(move c) ?? false; s.refresh_preview() }
+        }
+        .SetHslShiftHue { value } => {
+            if s.active_clip() is .Some(c) { c.grade.enabled = true; c.grade.hsl_enabled = true; c.grade.hsl_shift_hue = value.to_f64(); let _ = s.session.project.update_clip(move c) ?? false; s.refresh_preview() }
+        }
+        .SetHslShiftSat { value } => {
+            if s.active_clip() is .Some(c) { c.grade.enabled = true; c.grade.hsl_enabled = true; c.grade.hsl_shift_sat = value.to_f64(); let _ = s.session.project.update_clip(move c) ?? false; s.refresh_preview() }
+        }
+        .SetVignetteMidpoint { value } => {
+            if s.active_clip() is .Some(c) { c.grade.enabled = true; c.grade.vignette_enabled = true; c.grade.vignette_midpoint = value.to_f64(); let _ = s.session.project.update_clip(move c) ?? false; s.refresh_preview() }
+        }
+        .SetVignetteRoundness { value } => {
+            if s.active_clip() is .Some(c) { c.grade.enabled = true; c.grade.vignette_enabled = true; c.grade.vignette_roundness = value.to_f64(); let _ = s.session.project.update_clip(move c) ?? false; s.refresh_preview() }
+        }
+        .SetVignetteFeather { value } => {
+            if s.active_clip() is .Some(c) { c.grade.enabled = true; c.grade.vignette_enabled = true; c.grade.vignette_feather = value.to_f64(); let _ = s.session.project.update_clip(move c) ?? false; s.refresh_preview() }
+        }
         .SelectClip { clip_id } => {
             s.session.selected_clip_id = .Some(clip_id)
             if s.session.project.find_clip(clip_id) is .Some(c) {
@@ -1238,6 +1738,37 @@ pub fn run_pending_disk_op(mut s: Model) -> bool needs { std.sys.Fs } {
                 .Err(film_engine.EngineError { detail }) => {
                     s.push_toast("Import failed", detail, .Danger)
                 }
+            }
+        }
+        .ExportMarkersCsv { path } => {
+            let res = try s.session.execute("markers.exportCsv", "{\"path\":${std.json.encode(path)}}")
+            match res {
+                .Ok(_) => s.push_toast("Exported Markers CSV", path, .Success)
+                .Err(film_engine.EngineError { detail }) => s.push_toast("CSV Export failed", detail, .Danger)
+            }
+        }
+        .ExportCaptionsSrt { path } => {
+            let res = try s.session.execute("captions.exportSrt", "{\"path\":${std.json.encode(path)}}")
+            match res {
+                .Ok(_) => s.push_toast("Exported SRT Captions", path, .Success)
+                .Err(film_engine.EngineError { detail }) => s.push_toast("SRT Export failed", detail, .Danger)
+            }
+        }
+        .ExportCaptionsVtt { path } => {
+            let res = try s.session.execute("captions.exportVtt", "{\"path\":${std.json.encode(path)}}")
+            match res {
+                .Ok(_) => s.push_toast("Exported WebVTT Captions", path, .Success)
+                .Err(film_engine.EngineError { detail }) => s.push_toast("WebVTT Export failed", detail, .Danger)
+            }
+        }
+        .ImportCaptionsFile { path } => {
+            let text_opt: Option<str> = try std.sys.Fs.read_text(path)
+            if text_opt is .Some(content) {
+                let count = film_io.import_captions(mut s.session.project, content) ?? 0
+                s.push_toast("Imported $count caption(s)", path, .Success)
+                s.refresh_preview()
+            } else {
+                s.push_toast("Could not read caption file", path, .Warning)
             }
         }
         .RunExport => {

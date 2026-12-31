@@ -389,6 +389,257 @@ pub fn Project.add_marker(mut p: Project, tick: i64, name: str, comment: str = "
     id
 }
 
+/// Three-point Insert edit (`,`) onto `track_name`: splits any clip at `start_tick` and ripples
+/// downstream clips right by `duration_ticks`.
+pub fn Project.insert_clip(
+    mut p: Project, track_name: str, media_id: u64, start_tick: i64, duration_ticks: i64, source_in_tick: i64 = 0, label_color: str = "blue"
+) -> u64 fails { ProjectError } {
+    let si = p.active_seq_index()?
+    let .Some(media) = p.find_media(media_id) else {
+        fail ProjectError { detail: "media item $media_id not found" }
+    }
+    let dur = if duration_ticks > 0 { duration_ticks } else { media.duration_ticks }
+    let clip_id = p.alloc_id()
+    let clip = Clip {
+        id: clip_id, media_id, name: media.name.clone()
+        start_tick, source_in_tick, duration_ticks: dur, label_color: label_color.clone()
+    }
+    for i in 0..p.sequences[si].video_tracks.len() {
+        if p.sequences[si].video_tracks[i].name == track_name {
+            p.next_id = insert_into_track(mut p.sequences[si].video_tracks[i], move clip, p.next_id)?
+            return clip_id
+        }
+    }
+    for i in 0..p.sequences[si].audio_tracks.len() {
+        if p.sequences[si].audio_tracks[i].name == track_name {
+            p.next_id = insert_into_track(mut p.sequences[si].audio_tracks[i], move clip, p.next_id)?
+            return clip_id
+        }
+    }
+    fail ProjectError { detail: "track $track_name not found" }
+}
+
+priv fn insert_into_track(mut tr: Track, move clip: Clip, next_id_in: u64) -> u64 fails { ProjectError } {
+    if tr.locked { fail ProjectError { detail: "track ${tr.name} is locked" } }
+    let next_id = next_id_in
+    let at = clip.start_tick
+    let shift = clip.duration_ticks
+    let out: Vec<Clip> = []
+    for existing in tr.clips {
+        if existing.end_tick() <= at {
+            out.push(existing.clone())
+        } else if existing.start_tick >= at {
+            let moved = existing.clone()
+            moved.start_tick += shift
+            out.push(move moved)
+        } else {
+            // Split spanning clip at insert point and push right half downstream.
+            let left_dur = at - existing.start_tick
+            let left = existing.clone()
+            left.duration_ticks = left_dur
+            left.transition_out = ClipTransition {}
+            out.push(move left)
+            let right = existing.clone()
+            right.id = next_id
+            next_id += 1
+            right.start_tick = at + shift
+            right.source_in_tick = existing.source_in_tick + std.f64.round(left_dur.to_f64() * existing.speed).to_i64()
+            right.duration_ticks = existing.duration_ticks - left_dur
+            right.transition_in = ClipTransition {}
+            out.push(move right)
+        }
+    }
+    out.push(move clip)
+    tr.clips = move out
+    tr.sort_clips()
+    next_id
+}
+
+/// Remove `[in_tick, out_tick)` from all unlocked tracks. When `extract` is true (`'`), closes the gap;
+/// when `extract` is false (`;` Lift), leaves empty space.
+pub fn Project.lift_or_extract(mut p: Project, in_tick: i64, out_tick: i64, extract: bool) -> () fails { ProjectError } {
+    if out_tick <= in_tick || in_tick < 0 {
+        fail ProjectError { detail: "invalid In/Out range for lift/extract" }
+    }
+    let si = p.active_seq_index()?
+    for i in 0..p.sequences[si].video_tracks.len() {
+        p.next_id = remove_range_on_track(mut p.sequences[si].video_tracks[i], in_tick, out_tick, extract, p.next_id)
+    }
+    for i in 0..p.sequences[si].audio_tracks.len() {
+        p.next_id = remove_range_on_track(mut p.sequences[si].audio_tracks[i], in_tick, out_tick, extract, p.next_id)
+    }
+}
+
+priv fn remove_range_on_track(mut tr: Track, in_tick: i64, out_tick: i64, extract: bool, next_id_in: u64) -> u64 {
+    if tr.locked { return next_id_in }
+    let next_id = next_id_in
+    let span = out_tick - in_tick
+    let out: Vec<Clip> = []
+    for c in tr.clips {
+        let cs = c.start_tick
+        let ce = c.end_tick()
+        if ce <= in_tick {
+            out.push(c.clone())
+        } else if cs >= out_tick {
+            let moved = c.clone()
+            if extract { moved.start_tick = std.num.max(0, moved.start_tick - span) }
+            out.push(move moved)
+        } else if cs < in_tick && ce > out_tick {
+            let left = c.clone()
+            left.duration_ticks = in_tick - cs
+            out.push(move left)
+            let right = c.clone()
+            right.id = next_id
+            next_id += 1
+            let cut = out_tick - cs
+            right.start_tick = if extract { in_tick } else { out_tick }
+            right.source_in_tick = c.source_in_tick + std.f64.round(cut.to_f64() * c.speed).to_i64()
+            right.duration_ticks = ce - out_tick
+            out.push(move right)
+        } else if cs < in_tick {
+            let left = c.clone()
+            left.duration_ticks = in_tick - cs
+            out.push(move left)
+        } else if ce > out_tick {
+            let right = c.clone()
+            let cut = out_tick - cs
+            right.start_tick = if extract { in_tick } else { out_tick }
+            right.source_in_tick = c.source_in_tick + std.f64.round(cut.to_f64() * c.speed).to_i64()
+            right.duration_ticks = ce - out_tick
+            out.push(move right)
+        }
+    }
+    tr.clips = move out
+    tr.sort_clips()
+    next_id
+}
+
+/// Ripple trim clip head (`Q`: `trim_head = true`) or tail (`W`: `trim_head = false`) to `playhead_tick`.
+pub fn Project.ripple_trim_to_playhead(mut p: Project, clip_id: u64, playhead_tick: i64, trim_head: bool) -> bool fails { ProjectError } {
+    let .Some(c) = p.find_clip(clip_id) else { return false }
+    if playhead_tick <= c.start_tick || playhead_tick >= c.end_tick() { return false }
+    if trim_head {
+        let shift = playhead_tick - c.start_tick
+        let new_dur = c.end_tick() - playhead_tick
+        p.trim_clip(clip_id, playhead_tick, new_dur, false)?
+        // Ripple-shift trimmed clip and everything downstream left by `shift`.
+        let si = p.active_seq_index()?
+        for i in 0..p.sequences[si].video_tracks.len() {
+            for j in 0..p.sequences[si].video_tracks[i].clips.len() {
+                if p.sequences[si].video_tracks[i].clips[j].start_tick >= playhead_tick {
+                    p.sequences[si].video_tracks[i].clips[j].start_tick = std.num.max(0, p.sequences[si].video_tracks[i].clips[j].start_tick - shift)
+                }
+            }
+        }
+    } else {
+        let new_dur = playhead_tick - c.start_tick
+        p.trim_clip(clip_id, c.start_tick, new_dur, true)?
+    }
+    true
+}
+
+/// Close any empty gap at `tick` across unlocked video/audio tracks.
+pub fn Project.close_gap_at(mut p: Project, tick: i64) -> bool fails { ProjectError } {
+    let si = p.active_seq_index()?
+    let closed = false
+    for i in 0..p.sequences[si].video_tracks.len() {
+        if close_gap_on_track(mut p.sequences[si].video_tracks[i], tick) { closed = true }
+    }
+    for i in 0..p.sequences[si].audio_tracks.len() {
+        if close_gap_on_track(mut p.sequences[si].audio_tracks[i], tick) { closed = true }
+    }
+    closed
+}
+
+priv fn close_gap_on_track(mut tr: Track, tick: i64) -> bool {
+    if tr.locked || tr.clips.len() == 0 { return false }
+    let prev_end: i64 = 0
+    for i in 0..tr.clips.len() {
+        let c = tr.clips[i].clone()
+        if tick >= prev_end && tick < c.start_tick && c.start_tick > prev_end {
+            let gap = c.start_tick - prev_end
+            for j in i..tr.clips.len() {
+                tr.clips[j].start_tick = std.num.max(0, tr.clips[j].start_tick - gap)
+            }
+            return true
+        }
+        prev_end = c.end_tick()
+    }
+    false
+}
+
+/// Duplicate a clip immediately after itself on the same track (ripple-inserting downstream).
+pub fn Project.duplicate_clip(mut p: Project, clip_id: u64) -> u64 fails { ProjectError } {
+    let si = p.active_seq_index()?
+    for i in 0..p.sequences[si].video_tracks.len() {
+        for j in 0..p.sequences[si].video_tracks[i].clips.len() {
+            if p.sequences[si].video_tracks[i].clips[j].id == clip_id {
+                let copy = p.sequences[si].video_tracks[i].clips[j].clone()
+                let new_id = p.alloc_id()
+                copy.id = new_id
+                copy.start_tick = copy.end_tick()
+                p.next_id = insert_into_track(mut p.sequences[si].video_tracks[i], move copy, p.next_id)?
+                return new_id
+            }
+        }
+    }
+    for i in 0..p.sequences[si].audio_tracks.len() {
+        for j in 0..p.sequences[si].audio_tracks[i].clips.len() {
+            if p.sequences[si].audio_tracks[i].clips[j].id == clip_id {
+                let copy = p.sequences[si].audio_tracks[i].clips[j].clone()
+                let new_id = p.alloc_id()
+                copy.id = new_id
+                copy.start_tick = copy.end_tick()
+                p.next_id = insert_into_track(mut p.sequences[si].audio_tracks[i], move copy, p.next_id)?
+                return new_id
+            }
+        }
+    }
+    fail ProjectError { detail: "clip $clip_id not found" }
+}
+
+/// Add a timed caption cue to the active sequence, sorted by start tick.
+pub fn Project.add_caption(mut p: Project, start_tick: i64, end_tick: i64, text: str) -> u64 fails { ProjectError } {
+    let si = p.active_seq_index()?
+    let id = p.alloc_id()
+    let s0 = std.num.max(0i64, start_tick)
+    let e0 = std.num.max(s0 + film_time.TICKS_PER_SECOND / 2, end_tick)
+    p.sequences[si].captions.push(CaptionCue { id, start_tick: s0, end_tick: e0, text: text.clone() })
+    let n = p.sequences[si].captions.len()
+    let i = n - 1
+    while i > 0 && p.sequences[si].captions[i - 1].start_tick > p.sequences[si].captions[i].start_tick {
+        let tmp = p.sequences[si].captions[i - 1].clone()
+        p.sequences[si].captions[i - 1] = p.sequences[si].captions[i].clone()
+        p.sequences[si].captions[i] = move tmp
+        i -= 1
+    }
+    id
+}
+
+/// Remove a caption cue by ID.
+pub fn Project.remove_caption(mut p: Project, caption_id: u64) -> bool fails { ProjectError } {
+    let si = p.active_seq_index()?
+    let out: Vec<CaptionCue> = []
+    let removed = false
+    for c in p.sequences[si].captions {
+        if c.id == caption_id { removed = true } else { out.push(c.clone()) }
+    }
+    p.sequences[si].captions = move out
+    removed
+}
+
+/// Update title/subtitle text on an existing media item.
+pub fn Project.update_media_title(mut p: Project, media_id: u64, title_text: str, subtitle_text: str) -> bool {
+    for i in 0..p.media.len() {
+        if p.media[i].id == media_id {
+            p.media[i].title_text = title_text.clone()
+            p.media[i].subtitle_text = subtitle_text.clone()
+            return true
+        }
+    }
+    false
+}
+
 /// Validate sequence invariants: sorted clips, no overlaps, positive durations, valid media references.
 pub fn Project.validate(p: Project) -> () fails { ProjectError } {
     for seq in p.sequences {

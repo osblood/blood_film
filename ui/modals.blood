@@ -11,6 +11,7 @@ pub fn draw_overlays(s: Model, mut v: ui.View<Msg>) {
         .SaveProject => draw_save_project_modal(s, mut v)
         .ImportMedia => draw_import_media_modal(s, mut v)
         .ExportModal => draw_export_modal(s, mut v)
+        .Shortcuts => draw_shortcuts_modal(s, mut v)
         .None => ()
     }
     poraui.command_palette(
@@ -210,6 +211,49 @@ priv fn draw_export_modal(s: Model, mut v: ui.View<Msg>) {
         v.row("actions", ui.Box { w: .Fill, justify: .End, gap: 8.0 }) { mut v =>
             poraui.button(mut v, "cancel", "Cancel", t, poraui.Button { variant: .Ghost, size: .Sm, radius: .Sm }, .CloseModal)
             poraui.button(mut v, "go", "Export Now", t, poraui.Button { variant: .Primary, size: .Sm, radius: .Sm, icon: .Some(.Download) }, .TriggerExport)
+        }
+    }
+}
+
+priv fn shortcut_row(mut v: ui.View<Msg>, key: str, chord: str, label: str, t: poraui.theme.Theme) {
+    v.row(key, ui.Box { w: .Fill, align: .Center, justify: .SpaceBetween, gap: 8.0 }) { mut v =>
+        poraui.text(mut v, "lbl", label, t, poraui.Text { size: 12.0 })
+        poraui.kbd(mut v, "key", chord, t)
+    }
+}
+
+priv fn draw_shortcuts_modal(s: Model, mut v: ui.View<Msg>) {
+    let t = s.theme
+    poraui.modal(
+        mut v, "modal_shortcuts", "Keyboard Shortcuts (FilmCraft / Standard NLE)", t,
+        poraui.Panel { width: 580.0, header_icon: .Some(.Keyboard), padding: 20.0, gap: 12.0 },
+        .CloseModal
+    ) { mut v =>
+        v.row("cols", ui.Box { w: .Fill, gap: 16.0 }) { mut v =>
+            v.col("c1", ui.Box { w: .Fill, gap: 6.0 }) { mut v =>
+                poraui.text(mut v, "h1", "Transport & Three-Point Edit", t, poraui.Text { size: 12.0, face: ui.FACE_SEMIBOLD })
+                shortcut_row(mut v, "s1", "Space", "Play / Pause", t)
+                shortcut_row(mut v, "s2", "J / K / L", "Shuttle Reverse / Stop / Forward", t)
+                shortcut_row(mut v, "s3", "I / O", "Mark In / Mark Out", t)
+                shortcut_row(mut v, "s4", ",", "Insert Edit (Ripple)", t)
+                shortcut_row(mut v, "s5", ".", "Overwrite Edit", t)
+                shortcut_row(mut v, "s6", "; / '", "Lift / Extract In–Out Range", t)
+                shortcut_row(mut v, "s7", "← / →", "Step / Nudge Frame (Shift ×5)", t)
+            }
+            v.col("c2", ui.Box { w: .Fill, gap: 6.0 }) { mut v =>
+                poraui.text(mut v, "h2", "Trim, Tools & Workspaces", t, poraui.Text { size: 12.0, face: ui.FACE_SEMIBOLD })
+                shortcut_row(mut v, "t1", "V / C / B", "Select / Razor / Ripple Trim Tool", t)
+                shortcut_row(mut v, "t2", "Q / W", "Ripple Trim Head / Tail to Playhead", t)
+                shortcut_row(mut v, "t3", "Y / H / T", "Slip / Hand / Type Tool", t)
+                shortcut_row(mut v, "t4", "M", "Add Marker at Playhead", t)
+                shortcut_row(mut v, "t5", "⌘K / Ctrl+K", "Open Command Palette", t)
+                shortcut_row(mut v, "t6", "⌘Z / ⇧⌘Z", "Undo / Redo", t)
+                shortcut_row(mut v, "t7", "⌘M", "Open Export & Render Delivery", t)
+            }
+        }
+        poraui.separator(mut v, "sc_sep", .Horizontal, t)
+        v.row("actions", ui.Box { w: .Fill, justify: .End }) { mut v =>
+            poraui.button(mut v, "done", "Close", t, poraui.Button { variant: .Primary, size: .Sm, radius: .Sm }, .CloseModal)
         }
     }
 }

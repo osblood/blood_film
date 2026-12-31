@@ -78,6 +78,8 @@ pub fn Project.demo() -> Project {
     let _ = p.add_marker(0, "Slate", "SMPTE calibration bars", "cyan") ?? 0
     let _ = p.add_marker(sec * 2, "Act I", "Main horizon title reveal", "amber") ?? 0
     let _ = p.add_marker(sec * 6, "Act II", "Ocean wipe transition", "green") ?? 0
+    let _ = p.add_caption(sec * 2, sec * 5, "BLOOD FILM — LINEAR LIGHT NLE") ?? 0
+    let _ = p.add_caption(sec * 6, sec * 9, "EXACT INTEGER TIMEBASE AT 24 FPS") ?? 0
     p.sequences[0].playhead_tick = sec * 3
     p.sequences[0].mark_in = .Some(sec * 2)
     p.sequences[0].mark_out = .Some(sec * 7)

@@ -1,0 +1,109 @@
+/// Subtitle / Caption interchange (SRT & WebVTT) and Markers CSV export.
+namespace film_io
+
+priv fn fmt_hms_ms(ticks: i64, sep: str) -> str {
+    let total_ms = std.num.max(0i64, std.f64.round(film_time.ticks_to_seconds(ticks) * 1000.0).to_i64())
+    let ms = total_ms % 1000
+    let total_s = total_ms / 1000
+    let s = total_s % 60
+    let total_m = total_s / 60
+    let m = total_m % 60
+    let h = total_m / 60
+    let hs = if h < 10 { "0$h" } else { "$h" }
+    let ms_s = if m < 10 { "0$m" } else { "$m" }
+    let ss = if s < 10 { "0$s" } else { "$s" }
+    let mss = if ms < 10 { "00$ms" } else if ms < 100 { "0$ms" } else { "$ms" }
+    "$hs:$ms_s:$ss$sep$mss"
+}
+
+/// Export sequence captions as SubRip (`.srt`).
+pub fn export_srt(project: film_project.Project, seq_idx: u64) -> str fails { IoError } {
+    if project.sequences.len() == 0 { fail IoError { detail: "project has no sequences" } }
+    let si = if seq_idx < project.sequences.len() { seq_idx } else { 0 }
+    let seq = project.sequences[si].clone()
+    let out = ""
+    for i in 0..seq.captions.len() {
+        let c = seq.captions[i].clone()
+        let idx = i + 1
+        out.push("$idx\n")
+        out.push("${fmt_hms_ms(c.start_tick, ",")} --> ${fmt_hms_ms(c.end_tick, ",")}\n")
+        out.push("${c.text}\n\n")
+    }
+    move out
+}
+
+/// Export sequence captions as WebVTT (`.vtt`).
+pub fn export_vtt(project: film_project.Project, seq_idx: u64) -> str fails { IoError } {
+    if project.sequences.len() == 0 { fail IoError { detail: "project has no sequences" } }
+    let si = if seq_idx < project.sequences.len() { seq_idx } else { 0 }
+    let seq = project.sequences[si].clone()
+    let out = "WEBVTT\n\n"
+    for i in 0..seq.captions.len() {
+        let c = seq.captions[i].clone()
+        out.push("${fmt_hms_ms(c.start_tick, ".")} --> ${fmt_hms_ms(c.end_tick, ".")}\n")
+        out.push("${c.text}\n\n")
+    }
+    move out
+}
+
+priv fn parse_hms_ms(token: str) -> i64 {
+    let norm = std.text.replace(token.trim(), ",", ".")
+    let parts = norm.split(":")
+    if parts.len() < 3 { return 0 }
+    let h = std.num.parse_i64(parts[0]) ?? 0
+    let m = std.num.parse_i64(parts[1]) ?? 0
+    let sec_parts = parts[2].split(".")
+    let s = std.num.parse_i64(sec_parts[0]) ?? 0
+    let ms = if sec_parts.len() > 1 { std.num.parse_i64(sec_parts[1]) ?? 0 } else { 0 }
+    let secs = (h * 3600 + m * 60 + s).to_f64() + ms.to_f64() / 1000.0
+    std.f64.round(secs * film_time.TICKS_PER_SECOND.to_f64()).to_i64()
+}
+
+/// Import captions from an SRT or WebVTT document into the active sequence, returning cues added.
+pub fn import_captions(mut project: film_project.Project, content: str) -> u64 fails { IoError } {
+    let added: u64 = 0
+    let lines = content.lines()
+    let i: u64 = 0
+    while i < lines.len() {
+        let line = lines[i].trim()
+        if line.contains("-->") {
+            let halves = line.split("-->")
+            if halves.len() == 2 {
+                let t0 = parse_hms_ms(halves[0])
+                let t1 = parse_hms_ms(halves[1])
+                let txt = ""
+                i += 1
+                while i < lines.len() && !lines[i].trim().is_empty() {
+                    if !txt.is_empty() { txt.push(" ") }
+                    txt.push(lines[i].trim())
+                    i += 1
+                }
+                if !txt.is_empty() {
+                    let _ = project.add_caption(t0, t1, txt) catch {
+                        film_project.ProjectError { detail } => fail IoError { detail }
+                    }
+                    added += 1
+                }
+                continue
+            }
+        }
+        i += 1
+    }
+    added
+}
+
+/// Export sequence markers as CSV (`Name,Timecode,Color,Comment`).
+pub fn export_markers_csv(project: film_project.Project, seq_idx: u64) -> str fails { IoError } {
+    if project.sequences.len() == 0 { fail IoError { detail: "project has no sequences" } }
+    let si = if seq_idx < project.sequences.len() { seq_idx } else { 0 }
+    let seq = project.sequences[si].clone()
+    let fps = seq.settings.fps
+    let out = "Name,Timecode,Color,Comment\n"
+    for m in seq.markers {
+        let tc = film_time.format_timecode(m.tick, fps, seq.settings.drop_frame)
+        let nm = std.text.replace(m.name, "\"", "\"\"")
+        let cm = std.text.replace(m.comment, "\"", "\"\"")
+        out.push("\"$nm\",\"$tc\",\"${m.color}\",\"$cm\"\n")
+    }
+    move out
+}
