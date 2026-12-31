@@ -56,7 +56,7 @@ data = [8, 6, 8, 6, 9, 9]
 
 | File | Responsibility |
 |---|---|
-| `main.blood` | Entry point, `--project` loader, `$PATH_VAR/studio_theme.txt` persistence, playback tick loop, and `ui_debug.run_with_window` |
+| `main.blood` | Entry point, `--project` loader, the shared light/dark setting (`command_line.Shade`), playback tick loop, and `ui_debug.run_with_window` |
 | `model.blood` | `Model`, `Msg`, `ActiveModal`, `DiskOp`, `SCENES`, `apply_msg`, `run_pending_disk_op`, and Command Palette |
 | `window.blood` | Root `ui.App<Msg>` implementation, Top Header, Left/Middle/Program panes, Export workspace, Multi-Track Timeline, and Hint Bar |
 | `menus.blood` | Desktop menu bar (`File`, `Edit`, `Clip`, `Sequence`, `View`), `poraui.popover` dropdowns, and `declare_keys` NLE shortcuts |

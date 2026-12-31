@@ -50,6 +50,6 @@ Blood Film supports both a crisp **Light** studio theme and a deep charcoal **Da
 <!-- mdbooklet:image width="100%" align="center" caption="Blood Film Edit workspace in Dark Broadcast theme for low-glare grading and long editing sessions." -->
 ![Blood Film Edit workspace in Dark Broadcast theme](img/timeline_dark.png)
 
-Theme preference is persisted automatically across launches in `$PATH_VAR/studio_theme.txt` (defaulting to `~/hero/var/studio_theme.txt`, storing `"light\n"` or `"dark\n"`). On startup, `hfilm_ui` reads this file so your studio opens in your chosen appearance.
+Light or dark is one setting for all Blood windows, kept in `~/.config/hero-blood/theme.env` (`THEME_DARK=true` or `false`). Switch it in any of them and the open ones follow within a second.
 
 New to Blood Film? Continue directly to [Your First Cut in 5 Minutes](01_walkthrough.md) for a step-by-step hands-on project walkthrough, or jump to [Architecture](02_architecture.md) and [Timeline and Editing](03_timeline_and_editing.md).

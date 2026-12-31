@@ -113,6 +113,6 @@ Press **`?`** at any time to open the interactive shortcuts card, or **`⌘K`** 
 | Color or Effect Controls pane says *No clip selected* | Playhead is over a clip, or you switched tracks, without clicking the clip itself | Click the target video clip bar on `V1` or `V2` so its selection border highlights |
 | Edit operation is rejected on a track | The track's lock icon is enabled | Click the padlock icon in the track header (`V1`/`V2`/`A1`/`A2`) to unlock it |
 | Exported WAV mix is silent or missing a stem | An audio track is muted (`M`), or another track is soloed (`S`) | Open **Audio** workspace and verify `M`/`S` states on `A1` and `A2` |
-| Theme resets or you want to script Light/Dark startup | Studio reads `$PATH_VAR/studio_theme.txt` (`~/hero/var/studio_theme.txt`) | Toggle via the header moon/sun icon or write `dark` / `light` to `studio_theme.txt` |
+| The theme changes by itself, or you want to script it | All Blood windows share `~/.config/hero-blood/theme.env` | Use the header moon/sun icon, or set `THEME_DARK=true` or `false` in that file |
 | Need batch or headless rendering without opening a window | `hfilm_ui` is the desktop GPU window; `hfilm` is the zero-GUI backend/CLI | Use `hfilm frame`, `hfilm render`, `hfilm edl`, `hfilm exec`, or `hfilm --server` |
 | Opening an external `.bfilm` project from CLI | Launch argument passes a project file directly | Run `hfilm_ui --project path/to/show.bfilm` |
