@@ -41,6 +41,9 @@ priv fn draw_top_bar(s: Model, mut v: ui.View<Msg>) {
         poraui.button(mut v, "redo", "Redo", t, poraui.Button { variant: .Ghost, size: .Sm, radius: .Sm, icon: .Some(.Redo2), icon_only: true, disabled: !info.can_redo }, .Redo)
         poraui.button(mut v, "keys_btn", "Shortcuts", t, poraui.Button { variant: .Ghost, size: .Sm, radius: .Sm, icon: .Some(.Keyboard), icon_only: true }, .OpenModal { modal: .Shortcuts })
         poraui.button(mut v, "palette_btn", "Commands", t, poraui.Button { variant: .Secondary, size: .Sm, radius: .Sm, icon: .Some(.Search), inset: .Some(8.0) }, .OpenPalette)
+        if s.dock_enabled {
+            poraui.button(mut v, "dock_back", "Back to Blood OS", t, poraui.Button { variant: .Secondary, size: .Sm, radius: .Sm, icon: .Some(.ArrowLeft), inset: .Some(8.0) }, .DockBack)
+        }
         poraui.button(
             mut v, "theme_btn", if s.dark { "Light" } else { "Dark" }, t,
             poraui.Button { variant: .Ghost, size: .Sm, radius: .Sm, icon: .Some(if s.dark { .Sun } else { .Moon }), icon_only: true },
