@@ -386,7 +386,7 @@ pub fn draw_program_monitor_pane(s: Model, mut v: ui.View<Msg>, w: f32) {
                 v.text("pm_dur", info.duration_tc, v.style(ui.Style { color: .Some(p.muted), font: ui.Font { size_pt: 11.5, face: ui.FACE_MONO, explicit_face: true } }))
             }
 
-            draw_monitor_ruler(mut v, "pm_ruler", w - 18.0, frac, in_f, out_f, s.dark)
+            draw_monitor_ruler(mut v, "pm_ruler", w - 18.0, frac, in_f, out_f, s.dark, s.total_frames().to_f32())
 
             // Crisp PoraUI Transport Controls (Mark In/Out, Start, -1f, Play/Pause, +1f, End, Split, Mark).
             v.row("transport", ui.Box { w: .Fill, align: .Center, justify: .Center, gap: 4.0 }) { mut v =>
@@ -494,9 +494,10 @@ priv fn draw_lower_timeline_row(s: Model, mut v: ui.View<Msg>, row_h: f32) {
     let seq = s.session.project.sequences[s.session.seq_idx()].clone()
     let fps = seq.settings.fps
     let total_f = s.total_frames()
+    let total_f_f32 = total_f.to_f32()
     let cur_f = std.num.clamp(fps.frame_round(seq.playhead_tick), 0, total_f)
     let tc = film_time.format_timecode(seq.playhead_tick, fps, seq.settings.drop_frame)
-    let lane_w: f32 = 1008.0
+    let lane_w = std.f32.max(400.0, v.vp().w - 40.0 - 162.0 - 64.0 - 8.0)
     let total_ticks = std.num.max(1i64, fps.tick_of(total_f)).to_f32()
     let play_x = std.f32.clamp((seq.playhead_tick.to_f32() / total_ticks) * lane_w, 0.0, lane_w - 2.0)
     let in_x: Option<f32> = if seq.mark_in is .Some(mi) { .Some(std.f32.clamp((mi.to_f32() / total_ticks) * lane_w, 0.0, lane_w)) } else { .None }
@@ -546,8 +547,7 @@ priv fn draw_lower_timeline_row(s: Model, mut v: ui.View<Msg>, row_h: f32) {
                 poraui.slider(mut v, "scrub", "Playhead", cur_f.to_f32(), t, poraui.Slider { min: 0.0, max: total_f.to_f32(), step: 1.0, width: 148.0, show_label: false }) { frame => .ScrubFrame { frame } }
             }
 
-            // Ruler Row (Track Header Spacer + Timecode Ruler Canvas).
-            let tl_lane_w: f32 = 1008.0
+            // Ruler Row (Track Header Spacer + Interactive Timecode Ruler Canvas).
             v.row("ruler_row", ui.Box { w: .Fill, h: .Fixed(26.0) }) { mut v =>
                 v.row("rh_pad", ui.Box {
                     w: .Fixed(162.0), h: .Fill, pad: ui.Insets.xy(10.0, 0.0), align: .Center
@@ -555,7 +555,7 @@ priv fn draw_lower_timeline_row(s: Model, mut v: ui.View<Msg>, row_h: f32) {
                 }) { mut v =>
                     poraui.text(mut v, "rh_lbl", "${seq.markers.len()} markers · ${seq.clip_count()} clips", t, poraui.Text { size: 10.0, muted: true })
                 }
-                draw_timeline_ruler(mut v, tl_lane_w, total_ticks, play_x, in_x, out_x, seq.markers, s.dark)
+                draw_timeline_ruler(mut v, lane_w, total_ticks, total_f_f32, play_x, in_x, out_x, seq.markers, s.dark)
             }
 
             // Video Tracks (V2 on top, V1 below) + crisp V/A divider + Audio Tracks (A1, A2).
@@ -564,13 +564,13 @@ priv fn draw_lower_timeline_row(s: Model, mut v: ui.View<Msg>, row_h: f32) {
                 for rev in 0..v_count {
                     let ti = v_count - 1 - rev
                     let tr = seq.video_tracks[ti].clone()
-                    draw_video_track_row(s, mut v, "v_$ti", tr, ti, tl_lane_w, total_ticks, play_x)
+                    draw_video_track_row(s, mut v, "v_$ti", tr, ti, lane_w, total_ticks, total_f_f32, play_x)
                 }
                 // Crisp dark seam separating Picture tracks above from Audio tracks below.
                 v.rect("va_div", ui.Box { w: .Fill, h: .Fixed(2.0), style: v.style(ui.Style { bg: .Some(p.bezel) }) })
                 for ti in 0..seq.audio_tracks.len() {
                     let tr = seq.audio_tracks[ti].clone()
-                    draw_audio_track_row(s, mut v, "a_$ti", tr, ti, tl_lane_w, total_ticks, play_x)
+                    draw_audio_track_row(s, mut v, "a_$ti", tr, ti, lane_w, total_ticks, total_f_f32, play_x)
                 }
                 v.spacer("tr_fill", .Fill, .Fill)
             }
@@ -595,7 +595,7 @@ priv fn draw_lower_timeline_row(s: Model, mut v: ui.View<Msg>, row_h: f32) {
 
 priv fn draw_video_track_row(
     s: Model, mut v: ui.View<Msg>, row_key: str, tr: film_project.Track, index: u64,
-    lane_w: f32, total_ticks: f32, play_x: f32
+    lane_w: f32, total_ticks: f32, total_frames: f32, play_x: f32
 ) {
     let t = s.theme
     let p = studio_palette(s.dark)
@@ -613,11 +613,31 @@ priv fn draw_video_track_row(
             poraui.text(mut v, "lbl", "Video ${index + 1}", t, poraui.Text { size: 10.0, muted: true })
         }
 
-        // Video Track Lane with Filmstrip Thumbnails inside clips + bright blue playhead!
+        // Video Track Lane with click/drag seek anywhere + Filmstrip Thumbnails inside clips + bright blue playhead!
         v.stack("lane", ui.Box {
             w: .Fixed(lane_w), h: .Fill
             style: v.style(ui.Style { bg: .Some(p.lane_bg), border: .Some(p.border), border_w: 1.0, clip_children: true })
         }) { mut v =>
+            // Background click/drag seek surface for empty lane space.
+            v.rect("lane_hit", ui.Box { w: .Fill, h: .Fill, style: v.style(ui.Style { bg: .Some(ui.Color.clear()) }) })
+            v.on_input { move ev =>
+                match ev.kind {
+                    .Down { .. } => {
+                        let f = std.f32.clamp((ev.x - ev.rect.x) / std.f32.max(1.0, ev.rect.w), 0.0, 1.0)
+                        .Send(.ScrubFrame { frame: std.f32.round(f * total_frames) })
+                    }
+                    _ => .Pass
+                }
+            }
+            v.on_drag { ev =>
+                match ev.kind {
+                    .Start | .Move => {
+                        let f = std.f32.clamp((ev.x - ev.rect.x) / std.f32.max(1.0, ev.rect.w), 0.0, 1.0)
+                        .Some(.ScrubFrame { frame: std.f32.round(f * total_frames) })
+                    }
+                    _ => .None
+                }
+            }
             v.row("clips", ui.Box { w: .Fill, h: .Fill, align: .Center }) { mut v =>
                 let cursor_px: f32 = 0.0
                 for ci in 0..tr.clips.len() {
@@ -654,9 +674,30 @@ priv fn draw_video_track_row(
                                 }
                             }
                         }
-                        // Full-clip click hit target.
-                        let clear_st = v.style(ui.Style { bg: .Some(ui.Color.clear()), color: .Some(ui.Color.clear()), pad: ui.Insets.zero() })
-                        v.button_box("hit", "Select clip ${c.name}", .Fill, .Fill, clear_st, .SelectClip { clip_id: c.id })
+                        // Full-clip click/drag target: selects clip AND jumps playhead to the exact clicked frame on the strip!
+                        let clip_start_f = (c.start_tick.to_f32() / total_ticks) * total_frames
+                        let clip_dur_f = (c.duration_ticks.to_f32() / total_ticks) * total_frames
+                        let cid = c.id
+                        v.rect("hit", ui.Box { w: .Fill, h: .Fill, style: v.style(ui.Style { bg: .Some(ui.Color.clear()) }) })
+                        v.describe_click_label("Select clip ${c.name}")
+                        v.on_input { move ev =>
+                            match ev.kind {
+                                .Down { .. } => {
+                                    let frac = std.f32.clamp((ev.x - ev.rect.x) / std.f32.max(1.0, ev.rect.w), 0.0, 1.0)
+                                    .Send(.ScrubClip { clip_id: cid, frame: std.f32.round(clip_start_f + frac * clip_dur_f) })
+                                }
+                                _ => .Pass
+                            }
+                        }
+                        v.on_drag { ev =>
+                            match ev.kind {
+                                .Start | .Move => {
+                                    let frac = std.f32.clamp((ev.x - ev.rect.x) / std.f32.max(1.0, ev.rect.w), 0.0, 1.0)
+                                    .Some(.ScrubClip { clip_id: cid, frame: std.f32.round(clip_start_f + frac * clip_dur_f) })
+                                }
+                                _ => .None
+                            }
+                        }
                     }
                     cursor_px = x0 + cw
                 }
@@ -673,7 +714,7 @@ priv fn draw_video_track_row(
 
 priv fn draw_audio_track_row(
     s: Model, mut v: ui.View<Msg>, row_key: str, tr: film_project.Track, index: u64,
-    lane_w: f32, total_ticks: f32, play_x: f32
+    lane_w: f32, total_ticks: f32, total_frames: f32, play_x: f32
 ) {
     let t = s.theme
     let p = studio_palette(s.dark)
@@ -691,11 +732,21 @@ priv fn draw_audio_track_row(
             poraui.text(mut v, "lbl", "Audio ${index + 1}", t, poraui.Text { size: 10.0, muted: true })
         }
 
-        // Audio Track Lane with GPU-rendered Waveform Graphics inside clips!
+        // Audio Track Lane with click/drag seek anywhere + GPU-rendered Waveform Graphics inside clips!
         v.stack("lane", ui.Box {
             w: .Fixed(lane_w), h: .Fill
             style: v.style(ui.Style { bg: .Some(p.lane_bg), border: .Some(p.border), border_w: 1.0, clip_children: true })
         }) { mut v =>
+            v.rect("lane_hit", ui.Box { w: .Fill, h: .Fill, style: v.style(ui.Style { bg: .Some(ui.Color.clear()) }) })
+            v.on_input { move ev =>
+                match ev.kind {
+                    .Down { .. } => {
+                        let f = std.f32.clamp((ev.x - ev.rect.x) / std.f32.max(1.0, ev.rect.w), 0.0, 1.0)
+                        .Send(.ScrubFrame { frame: std.f32.round(f * total_frames) })
+                    }
+                    _ => .Pass
+                }
+            }
             v.row("clips", ui.Box { w: .Fill, h: .Fill, align: .Center }) { mut v =>
                 let cursor_px: f32 = 0.0
                 for ci in 0..tr.clips.len() {
@@ -719,8 +770,20 @@ priv fn draw_audio_track_row(
                             }
                             draw_gpu_image(mut v, "wave", wave_img, cw, row_h - 22.0, "Waveform ${c.name}")
                         }
-                        let clear_st = v.style(ui.Style { bg: .Some(ui.Color.clear()), color: .Some(ui.Color.clear()), pad: ui.Insets.zero() })
-                        v.button_box("hit", "Select audio ${c.name}", .Fill, .Fill, clear_st, .SelectClip { clip_id: c.id })
+                        let clip_start_f = (c.start_tick.to_f32() / total_ticks) * total_frames
+                        let clip_dur_f = (c.duration_ticks.to_f32() / total_ticks) * total_frames
+                        let cid = c.id
+                        v.rect("hit", ui.Box { w: .Fill, h: .Fill, style: v.style(ui.Style { bg: .Some(ui.Color.clear()) }) })
+                        v.describe_click_label("Select audio ${c.name}")
+                        v.on_input { move ev =>
+                            match ev.kind {
+                                .Down { .. } => {
+                                    let frac = std.f32.clamp((ev.x - ev.rect.x) / std.f32.max(1.0, ev.rect.w), 0.0, 1.0)
+                                    .Send(.ScrubClip { clip_id: cid, frame: std.f32.round(clip_start_f + frac * clip_dur_f) })
+                                }
+                                _ => .Pass
+                            }
+                        }
                     }
                     cursor_px = x0 + cw
                 }

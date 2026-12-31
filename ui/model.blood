@@ -208,6 +208,7 @@ pub enum Msg {
     SetVignetteFeather { value: f32 }
     /// Timeline selection & track controls
     SelectClip { clip_id: u64 }
+    ScrubClip { clip_id: u64, frame: f32 }
     ToggleVideoTrackVisible { index: u64 }
     ToggleVideoTrackLock { index: u64 }
     ToggleAudioTrackMute { index: u64 }
@@ -294,8 +295,10 @@ pub struct Model {
     pub bin_search: str = ""
     pub selected_media_id: Option<u64> = .None
     pub playing: bool = false
-    /// J/K/L shuttle speed (`-2`, `-1`, `0`, `1`, `2`).
+    /// J/K/L shuttle speed (`-4..4`).
     pub shuttle_speed: i64 = 1
+    /// Bumped whenever the playhead is scrubbed/jumped so live audio restarts in sync.
+    pub audio_sync_gen: u64 = 0
     /// Effects browser collapsible section flags.
     pub fx_trans_open: bool = true
     pub fx_looks_open: bool = true
@@ -897,6 +900,18 @@ pub fn apply_msg(mut s: Model, msg: Msg, mut cmds: ui.Cmds<Msg>) {
                 let fps = s.session.settings().fps
                 let f = std.num.clamp(std.f32.round(frame).to_i64(), 0, s.total_frames())
                 s.session.project.sequences[si].playhead_tick = fps.tick_of(f)
+                s.audio_sync_gen += 1
+                s.refresh_preview()
+            }
+        }
+        .ScrubClip { clip_id, frame } => {
+            s.session.selected_clip_id = .Some(clip_id)
+            let si = s.session.seq_idx()
+            if s.session.project.sequences.len() > 0 {
+                let fps = s.session.settings().fps
+                let f = std.num.clamp(std.f32.round(frame).to_i64(), 0, s.total_frames())
+                s.session.project.sequences[si].playhead_tick = fps.tick_of(f)
+                s.audio_sync_gen += 1
                 s.refresh_preview()
             }
         }

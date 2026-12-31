@@ -24,39 +24,61 @@ pub fn draw_gpu_image(mut v: ui.View<Msg>, key: str, img_id: ui.ImageId, w: f32,
     })
 }
 
-/// Mini scrub ruler strip underneath the Source & Program monitors (FilmCraft detail).
+/// Mini scrub ruler strip underneath the Source & Program monitors (interactive click & drag when `total_frames > 0`).
 pub fn draw_monitor_ruler(
-    mut v: ui.View<Msg>, key: str, w: f32, frac: f32, in_frac: Option<f32>, out_frac: Option<f32>, dark: bool
+    mut v: ui.View<Msg>, key: str, w: f32, frac: f32, in_frac: Option<f32>, out_frac: Option<f32>, dark: bool,
+    total_frames: f32 = 0.0
 ) {
     let p = studio_palette(dark)
     let ph_x = std.f32.clamp(frac, 0.0, 1.0) * (w - 8.0) + 4.0
-    v.canvas_static(key, ui.Size { w, h: 18.0 }) { mut ctx =>
-        quad_tri(mut ctx, 0.0, 0.0, w, 18.0, p.panel)
-        let tick_ink = ui.canvas.StrokeStyle { width: 1.0, ink: p.border }
-        let minor_ink = ui.canvas.StrokeStyle { width: 1.0, ink: ui.Color { r: p.border.r, g: p.border.g, b: p.border.b, a: 0.55 } }
-        // In/Out subtle range bar if present.
-        if in_frac is .Some(fi) && out_frac is .Some(fo) && fo > fi {
-            let x0 = std.f32.clamp(fi, 0.0, 1.0) * (w - 8.0) + 4.0
-            let x1 = std.f32.clamp(fo, 0.0, 1.0) * (w - 8.0) + 4.0
-            quad_tri(mut ctx, x0, 12.0, x1, 15.0, ui.Color { r: p.blue.r, g: p.blue.g, b: p.blue.b, a: 0.45 })
+    v.stack(key, ui.Box { w: .Fixed(w), h: .Fixed(18.0) }) { mut v =>
+        v.canvas_static("canvas", ui.Size { w, h: 18.0 }) { mut ctx =>
+            quad_tri(mut ctx, 0.0, 0.0, w, 18.0, p.panel)
+            let tick_ink = ui.canvas.StrokeStyle { width: 1.0, ink: p.border }
+            let minor_ink = ui.canvas.StrokeStyle { width: 1.0, ink: ui.Color { r: p.border.r, g: p.border.g, b: p.border.b, a: 0.55 } }
+            if in_frac is .Some(fi) && out_frac is .Some(fo) && fo > fi {
+                let x0 = std.f32.clamp(fi, 0.0, 1.0) * (w - 8.0) + 4.0
+                let x1 = std.f32.clamp(fo, 0.0, 1.0) * (w - 8.0) + 4.0
+                quad_tri(mut ctx, x0, 12.0, x1, 15.0, ui.Color { r: p.blue.r, g: p.blue.g, b: p.blue.b, a: 0.45 })
+            }
+            for i in 0..25 {
+                let x = 4.0 + (i.to_f32() / 24.0) * (w - 8.0)
+                let major = i % 4 == 0
+                let y0: f32 = if major { 5.0 } else { 9.0 }
+                ctx.line(ui.canvas.Pt.new(x, y0), ui.canvas.Pt.new(x, 15.0), if major { tick_ink } else { minor_ink })
+            }
+            let ph_col = p.blue_bright
+            quad_tri(mut ctx, ph_x - 3.0, 2.0, ph_x + 3.0, 8.0, ph_col)
+            ctx.line(ui.canvas.Pt.new(ph_x, 8.0), ui.canvas.Pt.new(ph_x, 17.0), ui.canvas.StrokeStyle { width: 1.5, ink: ph_col })
         }
-        for i in 0..25 {
-            let x = 4.0 + (i.to_f32() / 24.0) * (w - 8.0)
-            let major = i % 4 == 0
-            let y0: f32 = if major { 5.0 } else { 9.0 }
-            ctx.line(ui.canvas.Pt.new(x, y0), ui.canvas.Pt.new(x, 15.0), if major { tick_ink } else { minor_ink })
+        if total_frames > 0.0 {
+            v.rect("hit", ui.Box { w: .Fill, h: .Fill, style: v.style(ui.Style { bg: .Some(ui.Color.clear()) }) })
+            v.on_input { move ev =>
+                match ev.kind {
+                    .Down { .. } => {
+                        let f = std.f32.clamp((ev.x - ev.rect.x) / std.f32.max(1.0, ev.rect.w), 0.0, 1.0)
+                        .Send(.ScrubFrame { frame: std.f32.round(f * total_frames) })
+                    }
+                    _ => .Pass
+                }
+            }
+            v.on_drag { ev =>
+                match ev.kind {
+                    .Start | .Move => {
+                        let f = std.f32.clamp((ev.x - ev.rect.x) / std.f32.max(1.0, ev.rect.w), 0.0, 1.0)
+                        .Some(.ScrubFrame { frame: std.f32.round(f * total_frames) })
+                    }
+                    _ => .None
+                }
+            }
         }
-        // Electric blue playhead indicator diamond + stem.
-        let ph_col = p.blue_bright
-        quad_tri(mut ctx, ph_x - 3.0, 2.0, ph_x + 3.0, 8.0, ph_col)
-        ctx.line(ui.canvas.Pt.new(ph_x, 8.0), ui.canvas.Pt.new(ph_x, 17.0), ui.canvas.StrokeStyle { width: 1.5, ink: ph_col })
     }
 }
 
-/// Full-width timeline timecode ruler canvas with major/minor ticks, yellow work-area bar,
-/// colored marker pins (cyan/amber/green/blue), and FilmCraft blue playhead handle.
+/// Full-width interactive timeline timecode ruler canvas with click/drag scrubbing, major/minor ticks,
+/// yellow work-area bar, colored marker pins, and broadcast blue playhead handle.
 pub fn draw_timeline_ruler(
-    mut v: ui.View<Msg>, w: f32, total_ticks: f32, play_x: f32,
+    mut v: ui.View<Msg>, w: f32, total_ticks: f32, total_frames: f32, play_x: f32,
     mark_in_x: Option<f32>, mark_out_x: Option<f32>,
     markers: Vec<film_project.Marker>, dark: bool
 ) {
@@ -114,6 +136,26 @@ pub fn draw_timeline_ruler(
             for li in 0..labels.len() {
                 v.text("rl_$li", labels[li], lbl_st)
                 if li + 1 < labels.len() { v.spacer("rsp_$li", .Fill, .Hug) }
+            }
+        }
+        // Full-width click & drag scrubber hit target on the timeline ruler.
+        v.rect("ruler_hit", ui.Box { w: .Fill, h: .Fill, style: v.style(ui.Style { bg: .Some(ui.Color.clear()) }) })
+        v.on_input { move ev =>
+            match ev.kind {
+                .Down { .. } => {
+                    let f = std.f32.clamp((ev.x - ev.rect.x) / std.f32.max(1.0, ev.rect.w), 0.0, 1.0)
+                    .Send(.ScrubFrame { frame: std.f32.round(f * total_frames) })
+                }
+                _ => .Pass
+            }
+        }
+        v.on_drag { ev =>
+            match ev.kind {
+                .Start | .Move => {
+                    let f = std.f32.clamp((ev.x - ev.rect.x) / std.f32.max(1.0, ev.rect.w), 0.0, 1.0)
+                    .Some(.ScrubFrame { frame: std.f32.round(f * total_frames) })
+                }
+                _ => .None
             }
         }
     }

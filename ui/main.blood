@@ -30,6 +30,28 @@ priv fn save_dark_pref(path: str, dark: bool) needs { std.sys.Fs } {
     let _ = (try std.sys.Fs.write_atomic(path, bytes.view_of())).ok()
 }
 
+priv fn stop_audio(mut pid_opt: Option<u64>) needs { std.sys.Process } {
+    if std.mem.replace(mut pid_opt, .None) is .Some(pid) {
+        let _ = (try std.sys.Process.kill(pid, 15)).ok()
+    }
+}
+
+priv fn start_audio_from_playhead(s: Model, wav_path: str) -> Option<u64> needs { std.sys.Fs, std.sys.Process } {
+    let fps = s.session.settings().fps
+    let total_t = fps.tick_of(s.total_frames())
+    let start_t = std.num.clamp(s.session.playhead(), 0i64, total_t)
+    let rem_t = total_t - start_t
+    if rem_t <= 0 { return .None }
+    let buf = film_render.mix_audio(s.session.project, s.session.seq_idx(), start_t, rem_t)
+    let .Some(wav) = (try film_render.encode_wav(buf)).ok() else { return .None }
+    let .Some(_) = (try std.sys.Fs.write_atomic(wav_path, wav.view_of())).ok() else { return .None }
+    let player = if std.os.macos() { "afplay" } else { "aplay -q" }
+    let cmd = std.sys.command("/bin/sh")
+    cmd.args = ["-c", "$player '$wav_path' >/dev/null 2>&1 & echo $!"]
+    let .Some(out) = (try std.sys.Process.run_status(cmd)).ok() else { return .None }
+    (try std.text.parse_u64(out.stdout.trim())).ok()
+}
+
 priv fn opt_project(args: Vec<str>) -> Option<str> {
     for i in 0..args.len() {
         if args[i] == "--project" && i + 1 < args.len() { return .Some(args[i + 1].clone()) }
@@ -81,6 +103,11 @@ pub fn main() -> u8 {
         let s = Model.from_session(move session, start_dark)
         let last_tick_ns = std.perf.now_ns()
         let prev_dark = s.dark
+        let was_playing = false
+        let last_audio_gen = s.audio_sync_gen
+        let audio_pid: Option<u64> = .None
+        let audio_wav = "/tmp/hfilm_play_${std.sys.Process.pid()}.wav"
+        defer stop_audio(mut audio_pid)
 
         ui_debug.run_with_window(
             "Blood Film", 1280.0, 820.0, if start_dark { ui.tokens.Theme.Dark } else { ui.tokens.Theme.Light }, watch, mut s,
@@ -92,6 +119,16 @@ pub fn main() -> u8 {
                     changed = true
                 }
                 if run_pending_disk_op(mut s) { changed = true }
+                // Synchronize real host stereo audio playback with timeline play/pause & scrub!
+                if s.playing && (!was_playing || s.audio_sync_gen != last_audio_gen) {
+                    stop_audio(mut audio_pid)
+                    audio_pid = start_audio_from_playhead(s, audio_wav)
+                    was_playing = true
+                    last_audio_gen = s.audio_sync_gen
+                } else if !s.playing && was_playing {
+                    stop_audio(mut audio_pid)
+                    was_playing = false
+                }
                 if s.playing {
                     let now = std.perf.now_ns()
                     let step_ns = (1_000_000_000.0 / s.session.settings().fps.to_f64()).to_u64()
@@ -102,8 +139,10 @@ pub fn main() -> u8 {
                         let max_t = fps.tick_of(s.total_frames())
                         let delta_frames = if s.shuttle_speed == 0 { 1i64 } else { s.shuttle_speed }
                         let raw_next = s.session.playhead() + fps.tick_of(delta_frames)
+                        let wrapped = raw_next >= max_t || raw_next < 0i64
                         let next = if raw_next >= max_t { 0i64 } else if raw_next < 0i64 { max_t - fps.frame_duration() } else { raw_next }
                         s.session.project.sequences[si].playhead_tick = next
+                        if wrapped { s.audio_sync_gen += 1 }
                         s.refresh_preview()
                         changed = true
                     }
