@@ -1,6 +1,26 @@
-# CLI and Formats
+# Export, CLI, and Interchange Formats
 
-Every project, editing, color grading, rendering, and interchange action in Blood Film can run headlessly from the shell using `hfilm`, making scripted pipelines and AI-agent workflows first-class citizens.
+Every rendering, delivery, project, editing, and interchange action in Blood Film works identically from the **Export** workspace / modal in `hfilm_ui` and headlessly from the shell using `hfilm`.
+
+## Export Workspace & Delivery Modal
+
+Switch to the **Export** tab in `hfilm_ui` (or press `⇧⌘E` / `⌘M` from any workspace for the quick Export modal) to choose a delivery destination, inspect the composited Program frame, configure output resolution (`Sequence`, `1080p`, `720p`, `4K`), select sequence range (`Entire Sequence` or `In–Out Range`), adjust quality, and trigger rendering.
+
+![Export workspace with Destinations, Program frame preview, and Export Settings](img/export_light.png)
+
+Nine delivery and interchange destinations are built in:
+
+1. **PNG Still Frame** (`.png`)
+2. **JPEG Still Frame** (`.jpg`)
+3. **FFV1 Lossless Frame** (`.ffv1`)
+4. **PNG Image Sequence** (directory of `frame_000000.png`...)
+5. **WAV Stereo Audio** (16-bit PCM `.wav`)
+6. **CMX 3600 EDL** (`.edl`)
+7. **FCPXML 1.10** (`.fcpxml`)
+8. **OpenTimelineIO** (`.otio`)
+9. **Blood Film Archive** (`.bfilm` ZIP bundle)
+
+In addition, **Markers CSV** (`File -> Export Markers CSV`) and **Captions** (`SRT` / `WebVTT` via `File` or the `Text` tab) can be exported directly from the studio.
 
 ## Headless CLI Subcommands
 
@@ -65,3 +85,4 @@ hfilm run --demo edits.jsonl --save-as edited.bfilm
 | PNG / JPEG / BMP | Read / Write | Still image import and single-frame / image-sequence rendering via Blood `image` |
 | FFV1 `.ffv1` | Encode / Decode | Lossless RGBA8 intra-frame video packets via Blood `ffv1` |
 | WAV `.wav` | Read / Write | 16-bit PCM stereo mix export and WAV clip decoding via Blood `audio` |
+| Markers `.csv` & Captions `.srt`/`.vtt` | Read / Write | Timeline marker CSV export and SRT/WebVTT subtitle export & import |

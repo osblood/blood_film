@@ -445,8 +445,8 @@ priv fn draw_export_workspace(s: Model, mut v: ui.View<Msg>) {
         draw_gpu_image(mut v, "exp_img", s.monitor_image, 624.0, 351.0, "Export Frame Preview")
         v.row("exp_badges", ui.Box { w: .Hug, gap: 8.0 }) { mut v =>
             poraui.chip(mut v, "b1", "${info.width}×${info.height}", t, poraui.Chip { size: .Sm, color: .Default })
-            poraui.chip(mut v, "b2", info.fps, t, poraui.Chip { size: .Sm, color: .Accent })
-            poraui.chip(mut v, "b3", "48000 Hz · Stereo", t, poraui.Chip { size: .Sm, color: .Success })
+            poraui.chip(mut v, "b2", info.fps, t, poraui.Chip { size: .Sm, color: .Accent, variant: .Primary })
+            poraui.chip(mut v, "b3", "48000 Hz · Stereo", t, poraui.Chip { size: .Sm, color: .Success, variant: .Primary })
             poraui.chip(mut v, "b4", info.duration_tc, t, poraui.Chip { size: .Sm, color: .Default })
         }
     }

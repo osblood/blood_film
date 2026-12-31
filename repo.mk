@@ -42,13 +42,15 @@ test-app: ui ## Run hostless PoraUI harness tests for hfilm_ui
 	@if [ "$$(uname -s)" = Darwin ]; then $(BLOOD) test --guard ui; \
 	else cd "target/window-$$(sed -n 's/.*toolchain: *"\([^"]*\)".*/\1/p' workspace.blood)" && $(BLOOD) test --guard ui; fi
 
-snap: ui ## Capture headless PNG screenshots of key editor scenes
+snap: ui ## Capture headless PNG screenshots of key editor scenes (Dark + Light)
 	@mkdir -p target/snaps
 	@for s in empty timeline color_grade audio_mix export effects new_project export_modal shortcuts; do \
 	  $(wildcard $(UI_HOME)/bin/ui-run) target/hfilm_ui --scene $$s --theme dark --size 1280x820 --snap target/snaps/$${s}_dark.png || exit 1; \
 	done
-	@$(wildcard $(UI_HOME)/bin/ui-run) target/hfilm_ui --scene timeline --theme light --size 1280x820 --snap target/snaps/timeline_light.png
-	@python3 -c 'import pathlib, struct; files = ["target/snaps/empty_dark.png","target/snaps/timeline_dark.png","target/snaps/color_grade_dark.png","target/snaps/audio_mix_dark.png","target/snaps/export_dark.png","target/snaps/effects_dark.png","target/snaps/new_project_dark.png","target/snaps/export_modal_dark.png","target/snaps/shortcuts_dark.png","target/snaps/timeline_light.png"]; bad = [f for f in files if not pathlib.Path(f).read_bytes().startswith(b"\x89PNG\r\n\x1a\n") or len(pathlib.Path(f).read_bytes()) <= 2048 or struct.unpack(">II", pathlib.Path(f).read_bytes()[16:24])[0] < 1280]; assert not bad, f"invalid pngs: {bad}"; print(f"OK: verified {len(files)} GPU-textured PNG captures in target/snaps/")'
+	@for s in timeline color_grade audio_mix export effects shortcuts; do \
+	  $(wildcard $(UI_HOME)/bin/ui-run) target/hfilm_ui --scene $$s --theme light --size 1280x820 --snap target/snaps/$${s}_light.png || exit 1; \
+	done
+	@python3 -c 'import pathlib, struct; dark = ["empty","timeline","color_grade","audio_mix","export","effects","new_project","export_modal","shortcuts"]; light = ["timeline","color_grade","audio_mix","export","effects","shortcuts"]; files = [f"target/snaps/{s}_dark.png" for s in dark] + [f"target/snaps/{s}_light.png" for s in light]; bad = [f for f in files if not pathlib.Path(f).read_bytes().startswith(b"\x89PNG\r\n\x1a\n") or len(pathlib.Path(f).read_bytes()) <= 2048 or struct.unpack(">II", pathlib.Path(f).read_bytes()[16:24])[0] < 1280]; assert not bad, f"invalid pngs: {bad}"; print(f"OK: verified {len(files)} GPU-textured PNG captures in target/snaps/")'
 
 docs-check: ## Validate manual processing order with hdocs
 	@hdocs check docs/blood_film_manual

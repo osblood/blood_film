@@ -78,7 +78,7 @@ pub fn draw_timeline_ruler(
             if mark_in_x is .Some(ix) && mark_out_x is .Some(ox) && ox > ix {
                 quad_tri(mut ctx, ix, 23.0, ox, 25.5, p.amber)
             }
-            // Colored marker flags along top of ruler.
+            // Colored marker flags along lower ruler track (below timecode labels, above work-area bar).
             for m in markers {
                 let mx = std.f32.clamp((m.tick.to_f32() / total_ticks) * w, 4.0, w - 4.0)
                 let col = match m.color {
@@ -87,11 +87,11 @@ pub fn draw_timeline_ruler(
                     "red" | "rose" => p.red
                     _ => p.blue_bright
                 }
-                quad_tri(mut ctx, mx - 3.5, 2.0, mx + 3.5, 9.0, col)
+                quad_tri(mut ctx, mx - 3.0, 14.0, mx + 3.0, 19.5, col)
                 ctx.tri_solid(
-                    ui.canvas.Pt.new(mx - 3.5, 9.0),
-                    ui.canvas.Pt.new(mx + 3.5, 9.0),
-                    ui.canvas.Pt.new(mx, 13.0),
+                    ui.canvas.Pt.new(mx - 3.0, 19.5),
+                    ui.canvas.Pt.new(mx + 3.0, 19.5),
+                    ui.canvas.Pt.new(mx, 23.0),
                     col, 0u32
                 )
             }

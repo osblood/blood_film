@@ -855,7 +855,12 @@ pub fn apply_msg(mut s: Model, msg: Msg, mut cmds: ui.Cmds<Msg>) {
                 s.playing = false
                 s.shuttle_speed = 0
             } else {
-                s.shuttle_speed = std.num.clamp(dir, -2i64, 2i64)
+                let next = if s.playing && ((dir > 0 && s.shuttle_speed > 0) || (dir < 0 && s.shuttle_speed < 0)) {
+                    s.shuttle_speed + dir
+                } else {
+                    dir
+                }
+                s.shuttle_speed = std.num.clamp(next, -4i64, 4i64)
                 s.playing = true
             }
         }

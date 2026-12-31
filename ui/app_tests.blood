@@ -167,3 +167,215 @@ test "desktop menu bar opens File popover and launches New Project modal" {
     assert h.model.menu.is_none()
     assert h.model.active_modal == .NewProject
 }
+
+test "desktop menus across Edit, Clip, Sequence, and View execute end-to-end" {
+    let h = open_scene("timeline", true)
+    // Edit menu -> Duplicate Selected Clip (item_5)
+    let clips_before = h.model.session.project.sequences[0].clip_count()
+    assert h.click("page/shell/header/menus/menu_Edit")
+    let _ = h.settle(30)
+    assert h.click("page/menu_open/place/panel/items/item_5/hit")
+    let _ = h.settle(30)
+    assert h.model.session.project.sequences[0].clip_count() == clips_before + 1
+
+    // Clip menu -> Add Cross Dissolve (item_4) & Apply Cinema Warm Look (item_7)
+    assert h.click("page/shell/header/menus/menu_Clip")
+    let _ = h.settle(30)
+    assert h.click("page/menu_open/place/panel/items/item_4/hit")
+    let _ = h.settle(30)
+    assert h.model.active_clip() is .Some(c1) && c1.transition_in.kind == .CrossDissolve
+
+    assert h.click("page/shell/header/menus/menu_Clip")
+    let _ = h.settle(30)
+    assert h.click("page/menu_open/place/panel/items/item_7/hit")
+    let _ = h.settle(30)
+    assert h.model.active_clip() is .Some(c2) && c2.grade.preset == .CinemaWarm
+
+    // Sequence menu -> Add Marker at Playhead (item_6) & Jump to Start (item_1)
+    let mk_before = h.model.session.project.sequences[0].markers.len()
+    assert h.click("page/shell/header/menus/menu_Sequence")
+    let _ = h.settle(30)
+    assert h.click("page/menu_open/place/panel/items/item_6/hit")
+    let _ = h.settle(30)
+    assert h.model.session.project.sequences[0].markers.len() == mk_before + 1
+
+    assert h.click("page/shell/header/menus/menu_Sequence")
+    let _ = h.settle(30)
+    assert h.click("page/menu_open/place/panel/items/item_1/hit")
+    let _ = h.settle(30)
+    assert h.model.session.playhead() == 0
+
+    // View menu -> Zoom Timeline In (item_0), Disable Snap (item_3), Light Appearance (item_7)
+    let zoom_before = h.model.timeline_zoom
+    assert h.click("page/shell/header/menus/menu_View")
+    let _ = h.settle(30)
+    assert h.click("page/menu_open/place/panel/items/item_0/hit")
+    let _ = h.settle(30)
+    assert h.model.timeline_zoom > zoom_before
+
+    assert h.model.snap_enabled
+    assert h.click("page/shell/header/menus/menu_View")
+    let _ = h.settle(30)
+    assert h.click("page/menu_open/place/panel/items/item_3/hit")
+    let _ = h.settle(30)
+    assert !h.model.snap_enabled
+
+    assert h.model.dark
+    assert h.click("page/shell/header/menus/menu_View")
+    let _ = h.settle(30)
+    assert h.click("page/menu_open/place/panel/items/item_7/hit")
+    let _ = h.settle(30)
+    assert !h.model.dark
+}
+
+test "NLE keyboard shortcuts drive J/K/L shuttle, tools, marks, markers, and three-point edit" {
+    let h = open_scene("timeline", true)
+    // J/K/L shuttle acceleration & stop
+    h.key(.Char('l'))
+    h.redraw()
+    assert h.model.playing && h.model.shuttle_speed == 1
+    h.key(.Char('l'))
+    h.redraw()
+    assert h.model.playing && h.model.shuttle_speed == 2
+    h.key(.Char('k'))
+    h.redraw()
+    assert !h.model.playing && h.model.shuttle_speed == 0
+
+    // Tool hotkeys: C -> Razor, B -> Trim, Y -> Slip, V -> Select
+    h.key(.Char('c'))
+    h.redraw()
+    assert h.model.tool == .Razor
+    h.key(.Char('b'))
+    h.redraw()
+    assert h.model.tool == .Trim
+    h.key(.Char('y'))
+    h.redraw()
+    assert h.model.tool == .Slip
+    h.key(.Char('v'))
+    h.redraw()
+    assert h.model.tool == .Select
+
+    // Mark In (I), step +1f (Right), Mark Out (O)
+    let ph0 = h.model.session.playhead()
+    h.key(.Char('i'))
+    h.redraw()
+    assert h.model.session.project.sequences[0].mark_in == .Some(ph0)
+    h.key(.Right)
+    h.redraw()
+    let ph1 = h.model.session.playhead()
+    assert ph1 == ph0 + film_time.FPS_24.tick_of(1)
+    h.key(.Char('o'))
+    h.redraw()
+    assert h.model.session.project.sequences[0].mark_out == .Some(ph1)
+
+    // Three-point Insert (,) hotkey
+    let clips_before = h.model.session.project.sequences[0].clip_count()
+    h.key(.Char(','))
+    h.redraw()
+    assert h.model.session.project.sequences[0].clip_count() > clips_before
+
+    // Home jumps to 0, ? opens Shortcuts modal
+    h.key(.Home)
+    h.redraw()
+    assert h.model.session.playhead() == 0
+    h.key(.Char('?'))
+    let _ = h.settle(30)
+    assert h.model.active_modal == .Shortcuts
+}
+
+test "Lumetri Color 6-section disclosures, HSL matte, and reset update model and preview" {
+    let h = open_scene("color_grade", false)
+    assert !h.model.dark
+    // Collapse default-open Creative, Curves, and Wheels sections so HSL & Vignette fit in view
+    assert h.click("page/shell/workspace/color_pane/insp_body/sec_cre_hdr/exp_cre")
+    h.redraw()
+    assert h.click("page/shell/workspace/color_pane/insp_body/sec_crv_hdr/exp_crv")
+    h.redraw()
+    assert h.click("page/shell/workspace/color_pane/insp_body/sec_whl_hdr/exp_whl")
+    h.redraw()
+    assert !h.model.col_creative_open && !h.model.col_curves_open && !h.model.col_wheels_open
+
+    // Expand HSL Secondary and toggle Show Key Matte
+    assert h.click("page/shell/workspace/color_pane/insp_body/sec_hsl_hdr/exp_hsl")
+    h.redraw()
+    assert h.model.col_hsl_open
+    let px_before = h.model.preview.pixel_at(80, 60)
+    assert h.click("page/shell/workspace/color_pane/insp_body/sec_hsl_body/hsl_matte")
+    h.redraw()
+    assert h.model.active_clip() is .Some(c1) && c1.grade.hsl_show_matte
+    let px_matte = h.model.preview.pixel_at(80, 60)
+    assert px_before != px_matte
+
+    // Collapse HSL, expand Basic & Vignette, then Reset Color Grade
+    assert h.click("page/shell/workspace/color_pane/insp_body/sec_hsl_hdr/exp_hsl")
+    h.redraw()
+    assert h.click("page/shell/workspace/color_pane/insp_body/sec_vig_hdr/exp_vig")
+    h.redraw()
+    assert h.model.col_vignette_open
+    assert h.click("page/shell/workspace/color_pane/cp_head/reset_grade")
+    h.redraw()
+    assert h.model.active_clip() is .Some(c2) && !c2.grade.hsl_show_matte && c2.grade.preset == .None
+}
+
+test "export workspace selects formats, resolution, range, and queues render" {
+    let h = open_scene("export", false)
+    assert h.model.session.workspace == .Export
+    assert h.speak("page/shell/workspace/exp_dest/ed_head/ed_t").contains("Destinations")
+
+    // Switch destination to FCPXML 1.10 (dst_6), then 4K (er3) and In–Out Range (rg1)
+    assert h.click("page/shell/workspace/exp_dest/ed_list/dst_6")
+    h.redraw()
+    assert h.model.export_format == 6
+    assert h.model.export_path.ends_with(".fcpxml")
+
+    assert h.click("page/shell/workspace/exp_cfg/ec_body/res_f/r/er3")
+    h.redraw()
+    assert h.model.export_res == 3
+    assert h.click("page/shell/workspace/exp_cfg/ec_body/rng_f/r/rg1")
+    h.redraw()
+    assert h.model.export_range == 1
+
+    assert h.click("page/shell/workspace/exp_cfg/ec_body/exp_go")
+    h.redraw()
+    assert h.model.pending_disk_op.is_some()
+}
+
+test "markers browser adds markers, jumps playhead, and queues CSV export" {
+    let h = open_scene("timeline", false)
+    // Open Marks tab in left pane (tab index 2)
+    assert h.click("page/shell/workspace/left_pane/lp_head/left_tabs/items/#2")
+    h.redraw()
+    assert h.model.left_tab == 2
+
+    let mk_before = h.model.session.project.sequences[0].markers.len()
+    assert h.click("page/shell/workspace/left_pane/lp_body/mk_top/mk_add")
+    h.redraw()
+    assert h.model.session.project.sequences[0].markers.len() == mk_before + 1
+
+    // Jump to first marker & queue CSV export
+    let first_tick = h.model.session.project.sequences[0].markers[0].tick
+    assert h.click("page/shell/workspace/left_pane/lp_body/mk_scroll/mk_0/r/go")
+    h.redraw()
+    assert h.model.session.playhead() == first_tick
+
+    assert h.click("page/shell/workspace/left_pane/lp_body/mk_top/mk_csv")
+    h.redraw()
+    assert h.model.pending_disk_op.is_some()
+}
+
+test "text and captions browser toggles burn-in, exports SRT/VTT, and updates title card" {
+    let h = open_scene("effects", false)
+    assert h.model.left_tab == 3
+    let burn_before = h.model.session.project.sequences[0].burn_captions
+    assert h.click("page/shell/workspace/left_pane/lp_body/txt_scroll/cap_card/ch/burn_sw")
+    h.redraw()
+    assert h.model.session.project.sequences[0].burn_captions == !burn_before
+
+    assert h.click("page/shell/workspace/left_pane/lp_body/txt_scroll/cap_card/cap_io_row/exp_srt")
+    h.redraw()
+    assert h.model.pending_disk_op.is_some()
+
+    assert h.click("page/shell/workspace/left_pane/lp_body/txt_scroll/title_card/apply_tit")
+    h.redraw()
+    assert h.model.toasts.len() >= 1
+}

@@ -171,6 +171,8 @@ pub fn declare_keys(s: Model, mut v: ui.View<Msg>) {
     v.key(.Right, ui.Mods {}, .StepFrames { delta: 1 })
     v.key(.Left, ui.Mods { shift: true }, .StepFrames { delta: -5 })
     v.key(.Right, ui.Mods { shift: true }, .StepFrames { delta: 5 })
+    v.key(.Home, ui.Mods {}, .SeekStart)
+    v.key(.End, ui.Mods {}, .SeekEnd)
     // Marks, Markers, Trim & Three-Point Edit
     hot(mut v, 'i', .SetMarkIn)
     hot(mut v, 'o', .SetMarkOut)
@@ -179,7 +181,16 @@ pub fn declare_keys(s: Model, mut v: ui.View<Msg>) {
     hot(mut v, 'w', .RippleTrimEdge { trim_head: false })
     hot(mut v, ';', .LiftRange)
     hot(mut v, '\'', .ExtractRange)
-    // Tools
+    let src_mid: Option<u64> = if s.selected_media_id is .Some(mid) {
+        .Some(mid)
+    } else if s.session.project.media.len() > 0 {
+        .Some(s.session.project.media[0].id)
+    } else { .None }
+    if src_mid is .Some(media_id) {
+        hot(mut v, ',', .InsertMedia { media_id })
+        hot(mut v, '.', .OverwriteMedia { media_id })
+    }
+    // Tools & Help
     hot(mut v, 'v', .SelectTool { tool: .Select })
     hot(mut v, 'c', .SelectTool { tool: .Razor })
     hot(mut v, 'b', .SelectTool { tool: .Trim })
@@ -187,12 +198,14 @@ pub fn declare_keys(s: Model, mut v: ui.View<Msg>) {
     hot(mut v, 'h', .SelectTool { tool: .Hand })
     hot(mut v, 't', .SelectTool { tool: .Text })
     hot(mut v, 's', .ToggleSnap)
+    hot(mut v, '?', .OpenModal { modal: .Shortcuts })
     // Cmd shortcuts
     hot_cmd(mut v, 'n', .OpenModal { modal: .NewProject })
     hot_cmd(mut v, 'o', .OpenModal { modal: .OpenProject })
     hot_cmd(mut v, 's', .OpenModal { modal: .SaveProject })
     hot_cmd(mut v, 'i', .OpenModal { modal: .ImportMedia })
     hot_cmd(mut v, 'e', .OpenModal { modal: .ExportModal }, true)
+    hot_cmd(mut v, 'm', .OpenModal { modal: .ExportModal })
     hot_cmd(mut v, 'z', .Undo)
     hot_cmd(mut v, 'z', .Redo, true)
     hot_cmd(mut v, 'd', .DuplicateSelected)

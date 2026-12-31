@@ -1,6 +1,58 @@
 # Timeline and Editing
 
-Blood Film models every clip position, duration, marker, transition, and keyframe using exact integer ticks so multi-track edits remain frame-accurate at every cinema and broadcast frame rate.
+Blood Film models every clip position, duration, marker, caption, transition, and keyframe using exact integer ticks so multi-track edits remain frame-accurate at every cinema and broadcast frame rate.
+
+## Desktop UI & Menu Bar
+
+The top header bar reserves space for macOS window controls and exposes five desktop menus (`File`, `Edit`, `Clip`, `Sequence`, `View`), four workspace tabs (`Edit`, `Color`, `Audio`, `Export`), project/sequence telemetry, Undo/Redo, Shortcuts (`?`), Command Palette (`⌘K`), Light/Dark theme toggle, and Export (`⇧⌘E`).
+
+| Menu | Key Actions |
+|---|---|
+| **File** | New Project (`⌘N`), Open Project (`⌘O`), Save Project As (`⌘S`), Import Media (`⌘I`), Export & Render (`⇧⌘E`), Export Markers CSV, Export Captions (SRT) |
+| **Edit** | Undo (`⌘Z`), Redo (`⇧⌘Z`), Razor Split at Playhead, Ripple Delete Selected (`⌫`), Duplicate Selected Clip (`⌘D`), Lift (`;`), Extract (`'`), Command Palette (`⌘K`) |
+| **Clip** | Toggle Clip Enabled, Ripple Trim Head (`Q`) / Tail (`W`), Add Cross Dissolve / Dip to Black, Apply Cinema Warm / Noir Mono Look, Reset Color Grade |
+| **Sequence** | Play/Pause (`Space`), Jump to Start (`Home`), Jump to End (`End`), Mark In (`I`), Mark Out (`O`), Add Marker (`M`), Close Gap at Playhead, Normalize Audio Mix |
+| **View** | Zoom Timeline In (`⌘+`) / Out (`⌘−`), Enable/Disable Timeline Snap (`S`), Link/Unlink A/V Selection, Keyboard Shortcuts (`?`), Light/Dark Appearance |
+
+## NLE Keyboard Shortcuts
+
+Press `?` or click the keyboard icon in the header to open the built-in Shortcuts reference modal.
+
+![Keyboard Shortcuts modal in Blood Film](img/shortcuts_light.png)
+
+| Shortcut | Action |
+|---|---|
+| `Space` | Play / Pause |
+| `J` / `K` / `L` | Shuttle Reverse / Stop / Forward (repeated `J` or `L` accelerates up to `±4×`) |
+| `←` / `→` (`Shift` + `←`/`→`) | Step Playhead ±1 frame (±5 frames with `Shift`) |
+| `Home` / `End` | Jump to Start / End of sequence |
+| `I` / `O` | Set Mark In / Mark Out at playhead |
+| `,` / `.` | Three-Point Insert (ripple) / Overwrite active source media at playhead |
+| `;` / `'` | Lift (leave gap) / Extract (ripple close) In–Out range |
+| `Q` / `W` | Ripple Trim Head / Tail of selected clip to playhead |
+| `V` / `C` / `B` / `Y` / `H` / `T` | Select / Razor / Trim / Slip / Hand / Type tool |
+| `M` | Add named Marker at playhead |
+| `S` | Toggle Timeline Snap |
+| `⌫` / `Delete` | Ripple Delete selected clip |
+| `⌘Z` / `⇧⌘Z` | Undo / Redo |
+| `⌘D` | Duplicate selected clip |
+| `⌘K` | Open searchable Command Palette |
+| `⌘N` / `⌘O` / `⌘S` / `⌘I` | New / Open / Save As / Import Media modal |
+| `⇧⌘E` / `⌘M` | Open Export & Render Delivery modal |
+| `⌘+` / `⌘−` | Zoom timeline in / out |
+
+## Media Bin, Monitors & Multi-Track Timeline
+
+- **Left Docked Pane (`Bin | FX | Marks | Text | Hist`):** Browse the 3-column GPU-thumbnailed **Media Bin** with live search and one-click generators (`+ Bars`, `+ Title`, `+ Tone`, `Import…`), apply transitions/looks/optics from **FX**, jump to or export CSV from **Marks**, edit live titles and SRT/WebVTT captions in **Text**, or inspect the session undo journal in **Hist**.
+- **Center Pane (`Source | Effect Controls | Audio Mixer`):** Preview any bin clip in the **Source Monitor** and cut it into the timeline with `Insert (,)` or `Overwrite (.)`, animate properties in **Effect Controls**, or mix audio in **Audio Mixer**.
+- **Program Monitor:** Displays the live composited sequence frame with broadcast blue timecode, mini scrub ruler, and transport bar (`Mark In`, `Mark Out`, `Start`, `-1f`, `Play/Pause`, `+1f`, `End`, `Split`, `Mark`).
+- **Multi-Track Timeline:** Vertical tool strip on the left (`V/C/B/Y/H/T`), timeline toolbar (`Snap`, `Link`, `Lift`, `Extract`, `Trim L/R`, `Close Gap`, `-1f/+1f` nudge, zoom, scrubber), timecode ruler with marker pins and In–Out work-area bar, filmstrip video tracks (`V2`, `V1`), waveform audio tracks (`A1`, `A2`), and the docked vertical Stereo Audio VU Meter on the right.
+
+## Effect Controls, Keyframes, Titles & Captions
+
+Switching the left pane to **Text** and the center pane to **Effect Controls** exposes clip enable/duplicate/delete, Speed/Rate Stretch (`25%–400%`), Blend Modes (`Normal`, `Multiply`, `Screen`, `Overlay`, `Add`), a Keyframe Navigator (`◀ ◆ ▶`) with a live `poraui.line_chart` Keyframe Value Graph for Opacity/Scale/Pos X/Pos Y/Rotation, 4-side Crop, Blur/Sharpen/Chroma Key, incoming transitions, live Title Card text editing, and Captions (SRT/WebVTT import/export + Burn-In toggle).
+
+![Effect Controls, Keyframe Value Graph, Titles, and Captions](img/effects_light.png)
 
 ## Exact Integer Time Base
 
@@ -17,15 +69,7 @@ Blood Film models every clip position, duration, marker, transition, and keyfram
 | `FPS_59_94` | `60000 / 1001` | `4_237_833_600` | 60 | Yes (`;`) |
 | `FPS_60` | `60 / 1` | `4_233_600_000` | 60 | No |
 
-### SMPTE Timecode Rules
-
-- **Non-drop-frame (`HH:MM:SS:FF`):** Colon separator, monotonic frame numbering.
-- **Drop-frame (`HH:MM:SS;FF`):** Semicolon separator for 29.97 fps (drops frames `:00` and `:01` at the start of every minute except every tenth minute) and 59.94 fps (drops 4 frames per non-tenth minute).
-- **Flexible CLI time arguments:** `film_time.parse_time_arg` accepts SMPTE timecode (`00:00:02:12`), frame counts (`48f`), or decimal seconds (`2.5`).
-
-## Document Structure and Invariants
-
-A `Project` owns a flat `media` bin (`Vec<MediaItem>`) and one or more `Sequence` instances. Each `Sequence` maintains separate `video_tracks` (`V1`, `V2`, ...) and `audio_tracks` (`A1`, `A2`, ...), sorted `markers`, `playhead_tick`, and optional `mark_in` / `mark_out` bounds.
+### Document Invariants & Edit Algebra
 
 `Project.validate()` enforces four strict invariants after edits and on file load:
 
@@ -34,23 +78,13 @@ A `Project` owns a flat `media` bin (`Vec<MediaItem>`) and one or more `Sequence
 3. Every clip references an existing `media_id` in `project.media`.
 4. Locked tracks reject mutating operations (`ProjectError`).
 
-## Non-Linear Edit Operations
-
 | Operation | API (`film_project`) | Behavior |
 |---|---|---|
-| Overwrite placement | `Project.add_clip` / `Track.place_overwrite` | Places a new clip at `start_tick`, trimming or splitting any existing clip it overlaps |
-| Razor split | `Project.split_clip` / `Project.razor_all` | Splits one clip (or all unlocked clips spanning `split_tick`) into two contiguous clips, preserving `source_in_tick` offset |
-| Trim | `Project.trim_clip` | Adjusts `start_tick`, `source_in_tick`, and `duration_ticks`; when `ripple = true`, shifts downstream clips by the end delta |
-| Move | `Project.move_clip` | Relocates a clip to a new `start_tick` on its track using overwrite semantics |
-| Delete / Ripple Delete | `Project.remove_clip` | Removes a clip; when `ripple = true`, closes the resulting gap by shifting downstream clips left |
-| Transitions | `Clip.transition_in` / `transition_out` | Attaches `CrossDissolve`, `DipToBlack`, `DipToWhite`, `WipeLeft`, `WipeRight`, `WipeUp`, `WipeDown`, `FadeIn`, or `FadeOut` |
-| Keyframes | `film_time.KeyTrack` | Sorted `(tick, value, easing)` control points supporting `Linear`, `Hold`, `EaseIn`, `EaseOut`, `EaseInOut`, and `Smooth` interpolation for opacity, scale, position, and audio volume |
+| Overwrite / Insert | `Project.add_clip` / `Project.insert_clip` | Overwrites overlapping clips or ripples downstream clips right |
+| Lift / Extract | `Project.lift_or_extract` | Removes In–Out range leaving a gap (`Lift`) or closing it (`Extract`) |
+| Razor split | `Project.split_clip` / `Project.razor_all` | Splits one clip or all unlocked clips spanning `split_tick` |
+| Ripple Trim (`Q`/`W`) | `Project.ripple_trim_to_playhead` | Trims clip head or tail to playhead and ripples downstream clips |
+| Close Gap | `Project.close_gap_at` | Closes the empty timeline gap under the playhead |
+| Delete / Ripple Delete | `Project.remove_clip` | Removes a clip; when `ripple = true`, shifts downstream clips left |
+| Keyframes | `film_time.KeyTrack` | Sorted `(tick, value, easing)` control points (`Linear`, `Hold`, `EaseIn`, `EaseOut`, `EaseInOut`, `Smooth`) |
 | Undo / Redo | `History.record` / `undo` / `redo` | Snapshot stack up to 100 edits with human-readable action labels |
-
-## Desktop Editing Workflow
-
-In the **Edit** workspace of `hfilm`:
-
-- Use the **Media Bin** on the left to add procedural generators (`+ Bars`, `+ Title`, `+ Tone`) or place existing items onto the timeline (`+`).
-- Use the **Program Monitor** transport bar to jump to `Start`, step `-1f` / `+1f`, toggle `Play` / `Pause`, set `In` and `Out` marks, execute `Split` at the playhead, or drop a timeline `Mark`.
-- Select any clip directly on the **Multi-Track Timeline** to inspect and adjust its Opacity, Scale, incoming Transition, or run `Ripple Delete Clip` from the **Clip Inspector**.

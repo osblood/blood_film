@@ -251,7 +251,7 @@ priv fn draw_shortcuts_modal(s: Model, mut v: ui.View<Msg>) {
                 shortcut_row(mut v, "t4", "M", "Add Marker at Playhead", t)
                 shortcut_row(mut v, "t5", "⌘K / Ctrl+K", "Open Command Palette", t)
                 shortcut_row(mut v, "t6", "⌘Z / ⇧⌘Z", "Undo / Redo", t)
-                shortcut_row(mut v, "t7", "⌘M", "Open Export & Render Delivery", t)
+                shortcut_row(mut v, "t7", "⇧⌘E / ⌘M", "Open Export & Render Delivery", t)
             }
         }
         poraui.separator(mut v, "sc_sep", .Horizontal, t)

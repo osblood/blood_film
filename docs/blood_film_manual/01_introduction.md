@@ -1,42 +1,54 @@
 # Introduction
 
-**Blood Film** (`hfilm`) is a native non-linear video editor (NLE) written in the Blood programming language (`0.0.28`), porting the layered editing architecture, exact tick math, color grading pipeline, interchange formats, and agent-first command model of [FilmCraft](https://github.com/storytold/filmcraft) onto the Hero ecosystem and PoraUI.
+**Blood Film** (`hfilm` / `hfilm_ui`) is a native non-linear video editor (NLE) written in the Blood programming language (`0.0.28`), bringing a FilmCraft-inspired broadcast editing workflow, exact integer tick math, linear-light color grading, stereo audio mixing, open interchange formats, and an agent-first OSchema RPC backend to the Hero ecosystem and PoraUI.
 
-## Purpose and Scope
+![Blood Film Edit workspace in Light Broadcast theme](img/timeline_light.png)
+
+## Two-Binary Architecture
 
 Blood Film ships as two native binaries over the same pure-Blood editing engine:
 
 | Binary / Mode | Entry Point | Use Case |
 |---|---|---|
+| Native GPU Studio (`hfilm_ui`) | `ui/` (`hfilm_ui.main`) | Interactive desktop NLE on PoraUI with Desktop Menus, Media Bin, Source & Program Monitors, Multi-Track Timeline, Lumetri Color & Scopes, Audio Mixer & DSP Rack, Export Workspace, Command Palette, `--scene`/`--snap`, and `--debug` |
 | Headless RPC Backend (`hfilm --server`) | `server/` (`film_server.main`) | Zero-GUI OSchema binary RPC daemon (`project`, `timeline`, `render`, `system` domains) on `rpc_bin.sock` |
 | Headless CLI (`hfilm <cmd>`) | `server/` (`film_server.main`) | Scripted batch editing, frame rendering, WAV mixing, EDL/FCPXML/OTIO interchange, and AI-agent automation |
-| Native GPU Studio (`hfilm_ui`) | `ui/` (`hfilm_ui.main`) | Interactive desktop editing on PoraUI with Program Monitor, Media Bin, Multi-Track Timeline, Color Grading & Scopes, Audio Mixer, Export, `--scene`/`--snap`, and `--debug` |
 
 ## Key Capabilities
 
 - **Exact integer tick time base:** 254,016,000,000 ticks per second divides evenly by every cinema, PAL, and NTSC frame rate (23.976, 24, 25, 29.97, 30, 50, 59.94, 60 fps) and every standard audio sample rate (8 kHz to 192 kHz), preventing timeline drift.
-- **Non-destructive multi-track timeline:** Video tracks (`V1`, `V2`, ...) and audio tracks (`A1`, `A2`, ...) maintain sorted, non-overlapping clip invariants across overwrite placement, razor splits, head/tail trims, ripple deletes, and transitions.
-- **Linear-light color grading and scopes:** Powered by Blood's first-party `color` package — Exposure, White Balance (Kelvin/Tint), Contrast, Lift/Gamma/Gain wheels, Saturation/Vibrance, monotone cubic Curves, `.cube` 3D LUTs, creative presets, and a live 64-column Luma Waveform Scope.
-- **Stereo audio mixing:** Powered by Blood's `audio` package — keyframed clip gain, track volume/pan/mute/solo, equal-power panning, anti-click edge fades, soft-clip master limiting, stereo peak/RMS metering, and 16-bit PCM WAV export.
-- **Open interchange and archive formats:** Native `.bfilm` ZIP/JSON project bundles, CMX 3600 EDL export and import, FCPXML 1.10 export, OpenTimelineIO (`Timeline.1`) JSON export, plus PNG, JPEG, BMP, and lossless FFV1 frame encoding.
+- **Non-destructive multi-track timeline & three-point editing:** Video tracks (`V1`, `V2`, ...) and audio tracks (`A1`, `A2`, ...) maintain sorted, non-overlapping clip invariants across Insert (`,`), Overwrite (`.`), Lift (`;`), Extract (`'`), Razor Split, Ripple Trim (`Q`/`W`), Close Gap, transitions, and keyframed motion.
+- **6-section Lumetri Color grading & GPU scopes:** Powered by Blood's first-party `color` package — Basic Correction, 8 Creative Looks, RGB Tone Curves, 3 GPU Color Wheels (Shadows/Midtones/Highlights), HSL Secondary with Show Key Matte, Vignette geometry, plus live GPU Luma Waveform and Vectorscope.
+- **Audio Mixer, Per-Track DSP Rack & Broadcast VU Meter:** Master stereo bus with `-14 LUFS` normalization, track automation (`Read`/`Latch`/`Touch`/`Write`), 3-band EQ, High-Pass filter, Compressor, True-Peak Limiter, Reverb, Delay, constant-power crossfades, and a docked vertical stereo VU meter with M/S/I/TP loudness readouts.
+- **Open interchange and delivery:** Native `.bfilm` ZIP/JSON project bundles, PNG/JPEG/BMP/lossless FFV1 frames, PNG image sequences, 16-bit PCM WAV mixes, CMX 3600 EDL (export & import), FCPXML 1.10, OpenTimelineIO (`Timeline.1`), Markers CSV, and SRT/WebVTT captions.
 
 ## Quick Start
 
 ```bash
-# Build and verify everything
-make check
-make install
+# Build and install both hfilm (backend) and hfilm_ui (desktop window),
+# restart the backend daemon, and open the native GPU studio:
+make run
 
-# Create a seeded demo project and inspect it
+# Or run checks and tests first:
+make check
+make test-libs && make test-server && make test-app
+
+# Launch the desktop studio directly on a specific project:
+hfilm_ui --project demo.bfilm
+
+# Headless CLI workflow:
 hfilm new demo.bfilm --demo --fps 24
 hfilm info --project demo.bfilm
-
-# Render a composited frame and export an EDL
 hfilm frame --project demo.bfilm --at 00:00:03:00 --out frame.png
 hfilm edl --project demo.bfilm --out cut.edl
-
-# Launch the native GPU desktop studio
-hfilm --project demo.bfilm
 ```
 
-See [Architecture](02_architecture.md) for the library layering and [CLI and Formats](05_cli_and_formats.md) for the complete command reference.
+## Light & Dark Broadcast Themes and Persistence
+
+Blood Film supports both a crisp **Light** studio theme and a deep charcoal **Dark** broadcast grading theme. Switch at any time via the header sun/moon button, `View -> Light/Dark Appearance`, or the Command Palette (`⌘K` -> `Toggle Dark / Light Theme`).
+
+![Blood Film Edit workspace in Dark Broadcast theme](img/timeline_dark.png)
+
+Theme preference is persisted automatically across launches in `$PATH_VAR/studio_theme.txt` (defaulting to `~/hero/var/studio_theme.txt`, storing `"light\n"` or `"dark\n"`). On startup, `hfilm_ui` reads this file so your studio opens in your chosen appearance.
+
+See [Architecture](02_architecture.md) for the workspace layering and [Timeline and Editing](03_timeline_and_editing.md) for the desktop UI, menus, and NLE shortcut reference.

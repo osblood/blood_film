@@ -2,54 +2,67 @@
 
 Blood Film renders video frames and mixes multi-track audio deterministically in pure Blood using Blood's first-party `color`, `image`, `ffv1`, and `audio` packages.
 
-## Linear-Light Color Grading Pipeline
+## Lumetri Color Workspace & Scopes
 
-Every video clip carries a `ColorGrade` struct evaluated by `film_render.apply_grade`. Pixels are decoded from sRGB into linear light (`color.Rgb.from_srgb_u8`), processed through each active stage in order, and encoded back to sRGB (`to_srgb_u8`):
+The **Color** workspace provides a dedicated 3-column grading studio: **Lumetri Scopes** on the left (GPU phosphor Luma Waveform over IRE 0–100 + circular YUV Vectorscope), a large **Program Monitor** in the center, and the **6-Section Lumetri Color** panel on the right.
 
-| Stage | Control / Parameter | Backing Primitive (`color`) | Neutral Value |
-|---|---|---|---|
-| 1. Exposure | `exposure` (`-4.0..+4.0` stops) | `color.exposure(rgb, stops)` | `0.0` |
-| 2. White Balance | `temperature` (`2000..12000 K`), `tint` (`-1..+1`) | `color.white_balance(k, tint).apply` | `6500 K`, `0.0` |
-| 3. Contrast | `contrast` (`0.2..2.0` around 0.18 pivot) | Linear pivot scaling | `1.0` |
-| 4. Color Wheels | `lift_rgb`, `gamma_rgb`, `gain_rgb` | `color.LiftGammaGain.apply` | `0.0 / 1.0 / 1.0` |
-| 5. Perceptual | `saturation` (`0..2.5`), `vibrance` (`-1..+1`) | `color.Perceptual.apply` | `1.0 / 0.0` |
-| 6. Tone Curve | `curve: Vec<CurveKnot>` | `color.Curve` (monotone cubic) | Empty |
-| 7. 3D LUT | `lut_cube` (`.cube` text), `lut_intensity` | `color.CubeLut.sample(..., .Tetrahedral)` | Empty |
+![Lumetri Color grading workspace with Waveform, Vectorscope, and Creative Looks](img/color_grade_light.png)
+
+### 6-Section Linear-Light Pipeline
+
+Every video clip carries a `ColorGrade` struct evaluated in linear light (`color.Rgb.from_srgb_u8` -> stages -> `to_srgb_u8`). Each of the six Lumetri sections has its own on/off bypass switch and collapsible disclosure:
+
+| Section | Controls | Backing Primitive |
+|---|---|---|
+| 1. **Basic Correction** | Temperature (`3500–9000 K`), Tint, Exposure (`-2..+2` stops), Contrast, Highlights, Shadows, Whites, Blacks, Saturation | `color.white_balance`, `color.exposure`, linear contrast/tonal curves |
+| 2. **Creative Looks** | 8 built-in presets + Look Intensity, Faded Film, Sharpen, Vibrance | `ColorGrade.from_preset`, `color.Perceptual` |
+| 3. **RGB Curves** | Interactive `poraui.line_chart` tone curve + Black Lift, Midtones, and Highlight Gain controls | Quadratic / monotone cubic tone mapping |
+| 4. **Color Wheels & Match** | 3 GPU RGB Color Wheels (Shadows / Midtones / Highlights) + Lift, Gamma, and Gain sliders | `color.LiftGammaGain` |
+| 5. **HSL Secondary** | Hue Center (`0–360°`), Hue Range, Sat Min, Luma Min, **Show Key Matte** (Color/Gray isolation preview), Secondary Hue Shift & Saturation | Per-pixel HSL qualifier & matte isolation |
+| 6. **Vignette** | Amount, Midpoint, Roundness, Feather | Elliptical radial falloff |
+
+In addition to the 6 interactive sections, `ColorGrade` supports `.cube` 3D LUTs (`color.CubeLut.sample(..., .Tetrahedral)`) via the engine and RPC API.
 
 ### Built-In Creative Look Presets
 
-Six code-defined presets are available in both the Color workspace and the CLI (`color.preset`):
+Eight presets are available in the **Creative Looks** section and via `color.preset`:
 
 - `Natural` (`none`): Identity neutral grade.
-- `CinemaWarm` (`cinema_warm`): Warm 5600 K tungsten balance, lifted amber highlights, gentle contrast.
-- `NoirMono` (`noir_mono`): Full desaturation (`saturation = 0.0`) with high-contrast deep blacks and crisp highlights.
-- `TealOrange` (`teal_orange`): Cool teal shadow lift paired with warm orange highlight gain.
-- `VintageFade` (`vintage_fade`): Raised black floor, soft contrast (`0.88`), muted saturation (`0.78`).
-- `VividPop` (`vivid_pop`): Bright punchy exposure, contrast, saturation, and vibrance boost.
+- `Warm` (`cinema_warm`): Warm tungsten balance, lifted amber highlights, gentle contrast.
+- `Noir` (`noir_mono`): Full desaturation with high-contrast deep blacks and crisp highlights.
+- `Teal/Org` (`teal_orange`): Cool teal shadow lift paired with warm orange highlight gain.
+- `Vintage` (`vintage_fade`): Raised black floor, soft contrast, muted saturation.
+- `Vivid` (`vivid_pop`): Bright punchy exposure, contrast, saturation, and vibrance boost.
+- `Bleach` (`bleach_bypass`): Silver-retention high-contrast desaturated film look.
+- `Cinema` (`cinema_teal`): Deep cinema contrast with cool shadow tinting.
 
-### Live Video Scopes
+### Live GPU Scopes
 
-In the **Color** workspace, `film_render.compute_scopes` analyzes the graded Program Monitor frame into a 64-column luma waveform (`min`, `mean`, and `max` luma per column using Rec. 709 weights `0.2126 R + 0.7152 G + 0.0722 B`) and displays the waveform over 0 / 50 / 100 IRE graticules alongside average and peak IRE percentages.
+`film_render.compute_scopes` and `textures.blood` render two real-time GPU scopes from the graded Program Monitor framebuffer:
 
-## Video Generators, Titles, and Transitions
+- **Waveform (Luma · IRE 0–100):** Green phosphor scatter trace across Rec. 709 luma (`0.2126 R + 0.7152 G + 0.722 B`) with average and peak IRE badge (`Avg % · Pk %`).
+- **Vectorscope (YUV Chroma):** Circular chrominance plot showing hue angle and saturation spread.
 
-`film_render` supports six visual `MediaKind` sources:
+## Audio Mixer, Per-Track DSP Rack & Broadcast VU Meters
 
-- `ColorBars`: Standard 75% SMPTE color bars with bottom PLUGE calibration strip.
-- `Gradient`: Time-animated two-color horizon gradient with moving glow.
-- `Solid`: Uniform RGBA matte.
-- `Checker`: Alpha transparency checkerboard.
-- `Title`: Transparent lower-third graphic overlay with backing bar, accent stripe, and procedural 5x7 bitmap typography.
-- `ImageFile`: Decodes PNG, JPEG, BMP, GIF, or WebP files via `image.decode` and renders an explicit "MEDIA OFFLINE" slate if a file is missing.
+Switching to the **Audio** workspace focuses the **Audio Mixer** alongside the Media Bin, Program Monitor, Timeline, and the right-docked **Broadcast Vertical Stereo VU Meter**.
 
-Clips composite bottom-to-top across visible video tracks with keyframed `scale`, `pos_x`, `pos_y`, and `opacity`, plus incoming/outgoing transitions (`CrossDissolve`, `DipToBlack`, `DipToWhite`, directional wipes, and fades).
+![Audio Mixer workspace with Master Stereo Bus, Per-Track DSP Rack, and Vertical Stereo VU Meter](img/audio_mix_light.png)
 
-## Multi-Track Audio Mixer
+### Master Bus & Per-Track Controls
 
-`film_render.mix_audio` renders all active audio tracks into a stereo 32-bit float `audio.Buffer` at the sequence sample rate (default 48 kHz):
+- **Master Stereo Bus:** Live Left/Right peak meters, peak `dBFS` badge (green nominal / red near 0 dBFS), and one-click **Normalize -14 LUFS** broadcast loudness targeting.
+- **Per-Track Strips (`A1`, `A2`, ...):** Mute (`M`), Solo (`S`), Automation Mode selector (`Read`, `Latch`, `Touch`, `Write`), Gain (`-36` to `+12 dB`), and equal-power Stereo Pan (`-1.0` to `+1.0`).
+- **Per-Track DSP Effects Rack (`DSP Rack` / `Hide DSP`):** Collapsible effects chain per audio track:
+  - **3-Band Parametric EQ** (Low, Mid, High `±12 dB`) + **High-Pass Filter** (`0–300 Hz`)
+  - **Compressor** (with Threshold `-36..0 dB`) + **True-Peak Limiter**
+  - **Reverb** & **Delay** sends
+  - **Constant-Power Crossfades** toggle
+- **Docked Vertical Stereo VU Meter:** Always visible on the right of the timeline (`64px` wide) with a 28-segment green/amber/red L/R bar graph, yellow peak-hold markers, `0` to `-57 dB` scale, and `M` / `S` / `I` / `TP` loudness readouts.
 
-1. **Mute and solo routing:** Muted tracks are skipped; when any track is soloed, only soloed tracks contribute to the mix.
+### Pure-Blood Audio Engine (`film_render.mix_audio`)
+
+1. **Mute and solo routing:** Muted tracks are skipped; when any track is soloed, only soloed tracks contribute.
 2. **Source synthesis and decoding:** `AudioTone` clips synthesize harmonic stereo beds; `AudioWav` clips decode PCM/float WAV files via `audio.decode_wav`.
-3. **Keyframed gain and panning:** Each sample evaluates `clip.audio.volume_db_at(local_tick)`, multiplies by track gain (`audio.db_to_lin`), applies 10 ms anti-click edge fades, and pans with `audio.equal_power_pan`.
-4. **Master limiter and metering:** The summed bus passes through `audio.tanh7` soft clipping to prevent harsh digital wraparound, and `measure_audio` reports stereo peak, RMS, and peak dBFS for the **Audio** workspace meters.
-5. **WAV export:** `encode_wav` encodes the stereo buffer into a standard 16-bit PCM WAV file via `audio.encode_wav_i16`.
+3. **Keyframed gain, panning & limiting:** Evaluates `clip.audio.volume_db_at(local_tick)`, applies 10 ms anti-click edge fades, equal-power panning (`audio.equal_power_pan`), and `audio.tanh7` master soft-clip limiting.
+4. **WAV export:** Encodes the stereo mix into 16-bit PCM WAV via `audio.encode_wav_i16`.
