@@ -1,35 +1,46 @@
-# blood_film: two-program Hero NLE in Blood.
-#   hfilm    (server/): headless OSchema binary RPC backend (--server) and CLI, zero UI/GPU deps.
-#   hfilm_ui (ui/):     native GPU PoraUI desktop studio window (--scene/--snap, --debug).
+# blood_film: headless OSchema binary RPC backend + CLI (`hfilm`, server/) and native GPU PoraUI window (`hfilm_ui`, ui/).
 NAME     = hfilm
 CONTRACT = blood_film
 DIR      = server
 PKG      = film_server
-UI_HOME ?= $(HOME)/.local/blood-ui
+UI_HOME ?= $(if $(wildcard $(HOME)/.local/blood-ui-0.0.28),$(HOME)/.local/blood-ui-0.0.28,$(HOME)/.local/blood-ui)
 OWN_LIBS := $(addprefix lib/,$(shell cat lib.own))
 
-##@ Desktop UI (ui/ -> hfilm_ui)
-.PHONY: ui app install-ui test-libs test-app snap docs-check docs-build
-ui: libs ## Build the native PoraUI desktop window (target/hfilm_ui)
+##@ Desktop Window (ui/)
+.PHONY: ui app install-ui ui-run run-ui test-libs test-server test-app snap docs-check docs-build
+ui: libs ## Build the native GPU desktop window in target/hfilm_ui
 	@[ -e package.lock ] || $(BLOOD) pkg lock
 	@mkdir -p target
 	@$(BLOOD_LIB)/scripts/build_window.py hfilm_ui.main target/hfilm_ui.new && mv -f target/hfilm_ui.new target/hfilm_ui
 
-# The build farm runs `release` then `app`, collecting target/hfilm and target/hfilm_ui.
+# The build farm runs `release` and then `app`, collecting target/hfilm and target/hfilm_ui.
 app: ui
 
 install-ui: ui ## Build and install hfilm_ui into ~/hero/bin
 	@mkdir -p $(BIN) && cp target/hfilm_ui $(BIN)/hfilm_ui.new && mv -f $(BIN)/hfilm_ui.new $(BIN)/hfilm_ui
 
-# `make install` installs both hfilm (standard recipe) and hfilm_ui.
+# `make install` builds and installs both hfilm (backend) and hfilm_ui (frontend).
 install: install-ui
 
-##@ Libraries, Visual & Docs
+ui-run: ui ## Launch the desktop Blood Film window
+	@exec $(wildcard $(UI_HOME)/bin/ui-run) target/hfilm_ui
+
+# `make run` builds and installs both front and back, restarts the backend, and opens the UI window.
+run: run-ui
+run-ui: install ## Build front & back, restart hfilm, and open hfilm_ui
+	@$(BIN)/$(NAME) --restart || true
+	@exec $(wildcard $(UI_HOME)/bin/ui-run) $(BIN)/hfilm_ui
+
+##@ Verification & Docs
 test-libs: libs ## Run unit tests for all lib/film_* libraries
 	@$(BLOOD) test --guard $(OWN_LIBS)
 
-test-app: libs ## Run hostless UI harness tests for ui/
-	@$(BLOOD) test --guard ui
+test-server: gen ## Run unit tests for the headless OSchema RPC server
+	@$(BLOOD) test --guard server
+
+test-app: ui ## Run hostless PoraUI harness tests for hfilm_ui
+	@if [ "$$(uname -s)" = Darwin ]; then $(BLOOD) test --guard ui; \
+	else cd "target/window-$$(sed -n 's/.*toolchain: *"\([^"]*\)".*/\1/p' workspace.blood)" && $(BLOOD) test --guard ui; fi
 
 snap: ui ## Capture headless PNG screenshots of key editor scenes
 	@mkdir -p target/snaps
