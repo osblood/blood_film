@@ -359,6 +359,7 @@ pub struct Model {
     pub toast_seq: u64 = 0
     pub dock_enabled: bool = false
     pub dock_back_pending: bool = false
+    pub should_quit: bool = false
 
     /// Full-resolution CPU framebuffers rendered at the current playhead / source media.
     pub preview: film_render.FrameBuffer
@@ -840,6 +841,7 @@ pub fn apply_msg(mut s: Model, msg: Msg, mut cmds: ui.Cmds<Msg>) {
         }
         .DockBack => {
             s.dock_back_pending = true
+            s.should_quit = true
         }
         .Undo => {
             if s.session.undo() is .Some(lbl) {
