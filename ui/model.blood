@@ -126,6 +126,7 @@ pub enum Msg {
     ToggleLinked
     AdjustZoom { delta: f32 }
     ToggleTheme
+    DockBack
     Undo
     Redo
     /// Transport & J/K/L shuttle
@@ -356,6 +357,8 @@ pub struct Model {
     /// Floating PoraUI toast stack.
     pub toasts: Vec<poraui.Toast> = []
     pub toast_seq: u64 = 0
+    pub dock_enabled: bool = false
+    pub dock_back_pending: bool = false
 
     /// Full-resolution CPU framebuffers rendered at the current playhead / source media.
     pub preview: film_render.FrameBuffer
@@ -834,6 +837,9 @@ pub fn apply_msg(mut s: Model, msg: Msg, mut cmds: ui.Cmds<Msg>) {
             s.dark = !s.dark
             s.theme = film_theme(s.dark)
             s.refresh_preview()
+        }
+        .DockBack => {
+            s.dock_back_pending = true
         }
         .Undo => {
             if s.session.undo() is .Some(lbl) {
