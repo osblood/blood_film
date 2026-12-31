@@ -2,10 +2,11 @@
 
 Blood Film renders video frames and mixes multi-track audio deterministically in pure Blood using Blood's first-party `color`, `image`, `ffv1`, and `audio` packages.
 
-## Lumetri Color Workspace & Scopes
+## Lumetri Color Workspace and Scopes
 
 The **Color** workspace provides a dedicated 3-column grading studio: **Lumetri Scopes** on the left (GPU phosphor Luma Waveform over IRE 0–100 + circular YUV Vectorscope), a large **Program Monitor** in the center, and the **6-Section Lumetri Color** panel on the right.
 
+<!-- mdbooklet:image width="100%" align="center" caption="Lumetri Color grading workspace in Light theme with live GPU Luma Waveform, Vectorscope, Program Monitor, and Creative Looks controls." -->
 ![Lumetri Color grading workspace with Waveform, Vectorscope, and Creative Looks](img/color_grade_light.png)
 
 ### 6-Section Linear-Light Pipeline
@@ -43,20 +44,21 @@ Eight presets are available in the **Creative Looks** section and via `color.pre
 - **Waveform (Luma · IRE 0–100):** Green phosphor scatter trace across Rec. 709 luma (`0.2126 R + 0.7152 G + 0.722 B`) with average and peak IRE badge (`Avg % · Pk %`).
 - **Vectorscope (YUV Chroma):** Circular chrominance plot showing hue angle and saturation spread.
 
-## Audio Mixer, Per-Track DSP Rack & Broadcast VU Meters
+## Audio Mixer, Per-Track DSP Rack, and Broadcast VU Meters
 
 Switching to the **Audio** workspace focuses the **Audio Mixer** alongside the Media Bin, Program Monitor, Timeline, and the right-docked **Broadcast Vertical Stereo VU Meter**.
 
+<!-- mdbooklet:image width="100%" align="center" caption="Audio Mixer workspace featuring the Master Stereo Bus (-14 LUFS normalization), Per-Track DSP Effects Rack, and docked Broadcast Vertical Stereo VU Meter." -->
 ![Audio Mixer workspace with Master Stereo Bus, Per-Track DSP Rack, and Vertical Stereo VU Meter](img/audio_mix_light.png)
 
-### Master Bus & Per-Track Controls
+### Master Bus and Per-Track Controls
 
 - **Master Stereo Bus:** Live Left/Right peak meters, peak `dBFS` badge (green nominal / red near 0 dBFS), and one-click **Normalize -14 LUFS** broadcast loudness targeting.
 - **Per-Track Strips (`A1`, `A2`, ...):** Mute (`M`), Solo (`S`), Automation Mode selector (`Read`, `Latch`, `Touch`, `Write`), Gain (`-36` to `+12 dB`), and equal-power Stereo Pan (`-1.0` to `+1.0`).
 - **Per-Track DSP Effects Rack (`DSP Rack` / `Hide DSP`):** Collapsible effects chain per audio track:
   - **3-Band Parametric EQ** (Low, Mid, High `±12 dB`) + **High-Pass Filter** (`0–300 Hz`)
   - **Compressor** (with Threshold `-36..0 dB`) + **True-Peak Limiter**
-  - **Reverb** & **Delay** sends
+  - **Reverb** and **Delay** sends
   - **Constant-Power Crossfades** toggle
 - **Docked Vertical Stereo VU Meter:** Always visible on the right of the timeline (`64px` wide) with a 28-segment green/amber/red L/R bar graph, yellow peak-hold markers, `0` to `-57 dB` scale, and `M` / `S` / `I` / `TP` loudness readouts.
 
@@ -64,5 +66,5 @@ Switching to the **Audio** workspace focuses the **Audio Mixer** alongside the M
 
 1. **Mute and solo routing:** Muted tracks are skipped; when any track is soloed, only soloed tracks contribute.
 2. **Source synthesis and decoding:** `AudioTone` clips synthesize harmonic stereo beds; `AudioWav` clips decode PCM/float WAV files via `audio.decode_wav`.
-3. **Keyframed gain, panning & limiting:** Evaluates `clip.audio.volume_db_at(local_tick)`, applies 10 ms anti-click edge fades, equal-power panning (`audio.equal_power_pan`), and `audio.tanh7` master soft-clip limiting.
+3. **Keyframed gain, panning, and limiting:** Evaluates `clip.audio.volume_db_at(local_tick)`, applies 10 ms anti-click edge fades, equal-power panning (`audio.equal_power_pan`), and `audio.tanh7` master soft-clip limiting.
 4. **WAV export:** Encodes the stereo mix into 16-bit PCM WAV via `audio.encode_wav_i16`.

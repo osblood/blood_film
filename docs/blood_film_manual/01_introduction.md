@@ -1,7 +1,8 @@
 # Introduction
 
-**Blood Film** (`hfilm` / `hfilm_ui`) is a native non-linear video editor (NLE) written in the Blood programming language (`0.0.28`), bringing a FilmCraft-inspired broadcast editing workflow, exact integer tick math, linear-light color grading, stereo audio mixing, open interchange formats, and an agent-first OSchema RPC backend to the Hero ecosystem and PoraUI.
+**Blood Film** (`hfilm` / `hfilm_ui`) is a native non-linear video editor (NLE) written in the Blood programming language (`0.0.28`), bringing a broadcast editing workflow, exact integer tick math, linear-light color grading, stereo audio mixing, open interchange formats, and an agent-first OSchema RPC backend to the Hero ecosystem and PoraUI.
 
+<!-- mdbooklet:image width="100%" align="center" caption="Blood Film Edit workspace in Light Broadcast theme with Media Bin, Source Monitor, Program Monitor, Multi-Track Timeline, and Vertical Stereo VU Meter." -->
 ![Blood Film Edit workspace in Light Broadcast theme](img/timeline_light.png)
 
 ## Two-Binary Architecture
@@ -17,10 +18,10 @@ Blood Film ships as two native binaries over the same pure-Blood editing engine:
 ## Key Capabilities
 
 - **Exact integer tick time base:** 254,016,000,000 ticks per second divides evenly by every cinema, PAL, and NTSC frame rate (23.976, 24, 25, 29.97, 30, 50, 59.94, 60 fps) and every standard audio sample rate (8 kHz to 192 kHz), preventing timeline drift.
-- **Non-destructive multi-track timeline & three-point editing:** Video tracks (`V1`, `V2`, ...) and audio tracks (`A1`, `A2`, ...) maintain sorted, non-overlapping clip invariants across Insert (`,`), Overwrite (`.`), Lift (`;`), Extract (`'`), Razor Split, Ripple Trim (`Q`/`W`), Close Gap, transitions, and keyframed motion.
-- **6-section Lumetri Color grading & GPU scopes:** Powered by Blood's first-party `color` package — Basic Correction, 8 Creative Looks, RGB Tone Curves, 3 GPU Color Wheels (Shadows/Midtones/Highlights), HSL Secondary with Show Key Matte, Vignette geometry, plus live GPU Luma Waveform and Vectorscope.
-- **Audio Mixer, Per-Track DSP Rack & Broadcast VU Meter:** Master stereo bus with `-14 LUFS` normalization, track automation (`Read`/`Latch`/`Touch`/`Write`), 3-band EQ, High-Pass filter, Compressor, True-Peak Limiter, Reverb, Delay, constant-power crossfades, and a docked vertical stereo VU meter with M/S/I/TP loudness readouts.
-- **Open interchange and delivery:** Native `.bfilm` ZIP/JSON project bundles, PNG/JPEG/BMP/lossless FFV1 frames, PNG image sequences, 16-bit PCM WAV mixes, CMX 3600 EDL (export & import), FCPXML 1.10, OpenTimelineIO (`Timeline.1`), Markers CSV, and SRT/WebVTT captions.
+- **Non-destructive multi-track timeline and three-point editing:** Video tracks (`V1`, `V2`, ...) and audio tracks (`A1`, `A2`, ...) maintain sorted, non-overlapping clip invariants across Insert (`,`), Overwrite (`.`), Lift (`;`), Extract (`'`), Razor Split (`C`), Ripple Trim (`Q`/`W`), Close Gap, transitions, and keyframed motion.
+- **6-section Lumetri Color grading and GPU scopes:** Powered by Blood's first-party `color` package — Basic Correction, 8 Creative Looks, RGB Tone Curves, 3 GPU Color Wheels (Shadows/Midtones/Highlights), HSL Secondary with Show Key Matte, Vignette geometry, plus live GPU Luma Waveform and Vectorscope.
+- **Audio Mixer, Per-Track DSP Rack, and Broadcast VU Meter:** Master stereo bus with `-14 LUFS` normalization, track automation (`Read`/`Latch`/`Touch`/`Write`), 3-band parametric EQ, High-Pass filter, Compressor, True-Peak Limiter, Reverb, Delay, constant-power crossfades, and a docked vertical stereo VU meter with `M`/`S`/`I`/`TP` loudness readouts.
+- **Open interchange and delivery:** Native `.bfilm` ZIP/JSON project bundles, PNG/JPEG/BMP/lossless FFV1 frames, PNG image sequences, 16-bit PCM WAV mixes, CMX 3600 EDL (export and import), FCPXML 1.10, OpenTimelineIO (`Timeline.1`), Markers CSV, and SRT/WebVTT captions.
 
 ## Quick Start
 
@@ -30,7 +31,6 @@ Blood Film ships as two native binaries over the same pure-Blood editing engine:
 make run
 
 # Or run checks and tests first:
-make check
 make test-libs && make test-server && make test-app
 
 # Launch the desktop studio directly on a specific project:
@@ -43,12 +43,13 @@ hfilm frame --project demo.bfilm --at 00:00:03:00 --out frame.png
 hfilm edl --project demo.bfilm --out cut.edl
 ```
 
-## Light & Dark Broadcast Themes and Persistence
+## Light and Dark Broadcast Themes
 
 Blood Film supports both a crisp **Light** studio theme and a deep charcoal **Dark** broadcast grading theme. Switch at any time via the header sun/moon button, `View -> Light/Dark Appearance`, or the Command Palette (`⌘K` -> `Toggle Dark / Light Theme`).
 
+<!-- mdbooklet:image width="100%" align="center" caption="Blood Film Edit workspace in Dark Broadcast theme for low-glare grading and long editing sessions." -->
 ![Blood Film Edit workspace in Dark Broadcast theme](img/timeline_dark.png)
 
 Theme preference is persisted automatically across launches in `$PATH_VAR/studio_theme.txt` (defaulting to `~/hero/var/studio_theme.txt`, storing `"light\n"` or `"dark\n"`). On startup, `hfilm_ui` reads this file so your studio opens in your chosen appearance.
 
-See [Architecture](02_architecture.md) for the workspace layering and [Timeline and Editing](03_timeline_and_editing.md) for the desktop UI, menus, and NLE shortcut reference.
+New to Blood Film? Continue directly to [Your First Cut in 5 Minutes](01_walkthrough.md) for a step-by-step hands-on project walkthrough, or jump to [Architecture](02_architecture.md) and [Timeline and Editing](03_timeline_and_editing.md).

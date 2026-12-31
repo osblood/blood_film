@@ -408,6 +408,21 @@ pub layer TimelineApi.Live: TimelineApi needs { rpcbin.Caller, film_server.Store
         CommandResult { command: request.command.clone(), output: move output }
     }
 
+    fn command_batch(request: CommandBatch) -> std.Vec<CommandResult> fails { rpcbin.Fault } {
+        let _ = film_server.require_caller()?
+        let s = load_session(request.project_id)?
+        let out: std.Vec<CommandResult> = []
+        for step in request.steps {
+            let output = s.execute(step.command, step.params_json) catch {
+                film_engine.EngineError { detail } => fail fail_tl(.Invalid, detail)
+            }
+            out.push(CommandResult { command: step.command.clone(), output: move output })
+        }
+        let _ = film_server.Store.put(request.project_id, move s)
+        film_server.Store.bump_commands()
+        move out
+    }
+
     fn command_list() -> std.Vec<CommandInfo> fails { rpcbin.Fault } {
         let _ = film_server.require_caller()?
         let out: std.Vec<CommandInfo> = []

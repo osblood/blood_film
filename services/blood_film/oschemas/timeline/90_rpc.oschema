@@ -29,6 +29,7 @@ service TimelineService {
   transport_seek(request: SeekSet)         -> str            error: Failed @auth("film.timeline") # returns new playhead TC
 
   # ── unified command engine ────────────────────────────────────────────────
-  command_exec(request: CommandRun)        -> CommandResult  error: Failed @auth("film.timeline")
-  command_list()                           -> [CommandInfo]                @auth("film.timeline") @readonly
+  command_exec(request: CommandRun)        -> CommandResult   error: Failed @auth("film.timeline")
+  command_batch(request: CommandBatch)     -> [CommandResult] error: Failed @auth("film.timeline")
+  command_list()                           -> [CommandInfo]                 @auth("film.timeline") @readonly
 }

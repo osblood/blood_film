@@ -2,10 +2,11 @@
 
 Every rendering, delivery, project, editing, and interchange action in Blood Film works identically from the **Export** workspace / modal in `hfilm_ui` and headlessly from the shell using `hfilm`.
 
-## Export Workspace & Delivery Modal
+## Export Workspace and Delivery Modal
 
 Switch to the **Export** tab in `hfilm_ui` (or press `⇧⌘E` / `⌘M` from any workspace for the quick Export modal) to choose a delivery destination, inspect the composited Program frame, configure output resolution (`Sequence`, `1080p`, `720p`, `4K`), select sequence range (`Entire Sequence` or `In–Out Range`), adjust quality, and trigger rendering.
 
+<!-- mdbooklet:image width="100%" align="center" caption="Export workspace displaying the nine built-in Destinations, live Program frame preview, sequence metadata badges, and Export Settings." -->
 ![Export workspace with Destinations, Program frame preview, and Export Settings](img/export_light.png)
 
 Nine delivery and interchange destinations are built in:
@@ -80,9 +81,9 @@ hfilm run --demo edits.jsonl --save-as edited.bfilm
 | `.bfilm` (ZIP bundle) | Read / Write | ZIP archive (`zip.Archive`) containing `manifest.json`, pretty-printed `project.json`, and `sequence.edl` |
 | `.json` | Read / Write | Plain UTF-8 JSON representation of `film_project.Project` (auto-detected on load) |
 | CMX 3600 `.edl` | Export / Import | `TITLE:`, `FCM:` (NDF/DF), `C`/`D`/`W001`/`W002` events, `* FROM CLIP NAME:`, `* EFFECT NAME:`, and `* LOC:` markers |
-| FCPXML 1.10 `.fcpxml` | Export | `<resources>` format & assets, `<spine>` `<asset-clip>` timeline with rational frame durations, and `<marker>` elements |
+| FCPXML 1.10 `.fcpxml` | Export | `<resources>` format and assets, `<spine>` `<asset-clip>` timeline with rational frame durations, and `<marker>` elements |
 | OpenTimelineIO `.otio` | Export | `Timeline.1` / `Stack.1` / `Track.1` / `Clip.2` JSON with `RationalTime.1` source ranges |
 | PNG / JPEG / BMP | Read / Write | Still image import and single-frame / image-sequence rendering via Blood `image` |
 | FFV1 `.ffv1` | Encode / Decode | Lossless RGBA8 intra-frame video packets via Blood `ffv1` |
 | WAV `.wav` | Read / Write | 16-bit PCM stereo mix export and WAV clip decoding via Blood `audio` |
-| Markers `.csv` & Captions `.srt`/`.vtt` | Read / Write | Timeline marker CSV export and SRT/WebVTT subtitle export & import |
+| Markers `.csv` & Captions `.srt`/`.vtt` | Read / Write | Timeline marker CSV export and SRT/WebVTT subtitle export and import |

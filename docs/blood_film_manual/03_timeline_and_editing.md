@@ -2,7 +2,7 @@
 
 Blood Film models every clip position, duration, marker, caption, transition, and keyframe using exact integer ticks so multi-track edits remain frame-accurate at every cinema and broadcast frame rate.
 
-## Desktop UI & Menu Bar
+## Desktop UI and Menu Bar
 
 The top header bar reserves space for macOS window controls and exposes five desktop menus (`File`, `Edit`, `Clip`, `Sequence`, `View`), four workspace tabs (`Edit`, `Color`, `Audio`, `Export`), project/sequence telemetry, Undo/Redo, Shortcuts (`?`), Command Palette (`⌘K`), Light/Dark theme toggle, and Export (`⇧⌘E`).
 
@@ -18,6 +18,7 @@ The top header bar reserves space for macOS window controls and exposes five des
 
 Press `?` or click the keyboard icon in the header to open the built-in Shortcuts reference modal.
 
+<!-- mdbooklet:image width="100%" align="center" caption="Built-in Keyboard Shortcuts modal listing transport, J/K/L shuttle, three-point editing, trim tools, and workspace hotkeys." -->
 ![Keyboard Shortcuts modal in Blood Film](img/shortcuts_light.png)
 
 | Shortcut | Action |
@@ -41,17 +42,18 @@ Press `?` or click the keyboard icon in the header to open the built-in Shortcut
 | `⇧⌘E` / `⌘M` | Open Export & Render Delivery modal |
 | `⌘+` / `⌘−` | Zoom timeline in / out |
 
-## Media Bin, Monitors & Multi-Track Timeline
+## Media Bin, Monitors, and Multi-Track Timeline
 
 - **Left Docked Pane (`Bin | FX | Marks | Text | Hist`):** Browse the 3-column GPU-thumbnailed **Media Bin** with live search and one-click generators (`+ Bars`, `+ Title`, `+ Tone`, `Import…`), apply transitions/looks/optics from **FX**, jump to or export CSV from **Marks**, edit live titles and SRT/WebVTT captions in **Text**, or inspect the session undo journal in **Hist**.
 - **Center Pane (`Source | Effect Controls | Audio Mixer`):** Preview any bin clip in the **Source Monitor** and cut it into the timeline with `Insert (,)` or `Overwrite (.)`, animate properties in **Effect Controls**, or mix audio in **Audio Mixer**.
 - **Program Monitor:** Displays the live composited sequence frame with broadcast blue timecode, mini scrub ruler, and transport bar (`Mark In`, `Mark Out`, `Start`, `-1f`, `Play/Pause`, `+1f`, `End`, `Split`, `Mark`).
 - **Multi-Track Timeline:** Vertical tool strip on the left (`V/C/B/Y/H/T`), timeline toolbar (`Snap`, `Link`, `Lift`, `Extract`, `Trim L/R`, `Close Gap`, `-1f/+1f` nudge, zoom, scrubber), timecode ruler with marker pins and In–Out work-area bar, filmstrip video tracks (`V2`, `V1`), waveform audio tracks (`A1`, `A2`), and the docked vertical Stereo Audio VU Meter on the right.
 
-## Effect Controls, Keyframes, Titles & Captions
+## Effect Controls, Keyframes, Titles, and Captions
 
 Switching the left pane to **Text** and the center pane to **Effect Controls** exposes clip enable/duplicate/delete, Speed/Rate Stretch (`25%–400%`), Blend Modes (`Normal`, `Multiply`, `Screen`, `Overlay`, `Add`), a Keyframe Navigator (`◀ ◆ ▶`) with a live `poraui.line_chart` Keyframe Value Graph for Opacity/Scale/Pos X/Pos Y/Rotation, 4-side Crop, Blur/Sharpen/Chroma Key, incoming transitions, live Title Card text editing, and Captions (SRT/WebVTT import/export + Burn-In toggle).
 
+<!-- mdbooklet:image width="100%" align="center" caption="Text/Titles and Captions browser alongside Effect Controls showing Blend Modes, Speed/Rate Stretch, and the live Keyframes Value Graph." -->
 ![Effect Controls, Keyframe Value Graph, Titles, and Captions](img/effects_light.png)
 
 ## Exact Integer Time Base
@@ -69,7 +71,7 @@ Switching the left pane to **Text** and the center pane to **Effect Controls** e
 | `FPS_59_94` | `60000 / 1001` | `4_237_833_600` | 60 | Yes (`;`) |
 | `FPS_60` | `60 / 1` | `4_233_600_000` | 60 | No |
 
-### Document Invariants & Edit Algebra
+### Document Invariants and Edit Algebra
 
 `Project.validate()` enforces four strict invariants after edits and on file load:
 

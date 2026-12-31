@@ -155,6 +155,16 @@ CommandRun = {
   params_json: str # JSON object string, e.g. "{}"
 }
 
+CommandStep = {
+  command:     str # registered engine command id
+  params_json: str # JSON object string, e.g. "{}"
+}
+
+CommandBatch = {
+  project_id: str
+  steps:      [CommandStep] # ordered sequence of engine commands to execute atomically
+}
+
 CommandResult = {
   command: str
   output:  str # JSON result string
