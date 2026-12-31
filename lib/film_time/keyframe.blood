@@ -1,0 +1,103 @@
+/// Keyframe curves and easing interpolation for animated NLE parameters.
+namespace film_time
+
+/// Interpolation curve between a keyframe and the next keyframe.
+@derive(Copy, Eq, std.Json)
+pub enum Easing {
+    Linear
+    Hold
+    EaseIn
+    EaseOut
+    EaseInOut
+    Smooth
+}
+
+/// Evaluate an easing curve for normalized `u` in `[0, 1]`.
+pub fn ease(kind: Easing, u: f64) -> f64 {
+    let t = std.num.clamp(u, 0.0, 1.0)
+    match kind {
+        .Linear => t
+        .Hold => if t >= 1.0 { 1.0 } else { 0.0 }
+        .EaseIn => t * t * t
+        .EaseOut => {
+            let inv = 1.0 - t
+            1.0 - inv * inv * inv
+        }
+        .EaseInOut => {
+            if t < 0.5 { 4.0 * t * t * t }
+            else {
+                let p = -2.0 * t + 2.0
+                1.0 - (p * p * p) * 0.5
+            }
+        }
+        .Smooth => t * t * t * (t * (t * 6.0 - 15.0) + 10.0)
+    }
+}
+
+/// A single timed scalar keyframe.
+@derive(Copy, std.Json)
+pub struct Keyframe {
+    pub tick: i64 = 0
+    pub value: f64 = 0.0
+    pub easing: Easing = .Linear
+}
+
+/// Sorted list of keyframes driving a single scalar parameter.
+@derive(std.Json)
+pub struct KeyTrack {
+    pub keys: Vec<Keyframe> = []
+}
+
+pub fn KeyTrack.new() -> KeyTrack { KeyTrack {} }
+
+pub fn KeyTrack.is_empty(tr: KeyTrack) -> bool { tr.keys.len() == 0 }
+
+/// Insert or replace a keyframe at `tick`, keeping `keys` strictly sorted by `tick`.
+pub fn KeyTrack.set(mut tr: KeyTrack, tick: i64, value: f64, easing: Easing) {
+    for i in 0..tr.keys.len() {
+        if tr.keys[i].tick == tick {
+            tr.keys[i] = Keyframe { tick, value, easing }
+            return
+        }
+    }
+    tr.keys.push(Keyframe { tick, value, easing })
+    // Insertion pass keeps small keyframe tracks sorted without extra allocations.
+    let i = tr.keys.len() - 1
+    while i > 0 && tr.keys[i - 1].tick > tr.keys[i].tick {
+        let tmp = tr.keys[i - 1]
+        tr.keys[i - 1] = tr.keys[i]
+        tr.keys[i] = tmp
+        i -= 1
+    }
+}
+
+/// Remove a keyframe at exact `tick`. Returns true if removed.
+pub fn KeyTrack.remove(mut tr: KeyTrack, tick: i64) -> bool {
+    let out: Vec<Keyframe> = []
+    let found = false
+    for k in tr.keys {
+        if k.tick == tick { found = true } else { out.push(k) }
+    }
+    if found { tr.keys = move out }
+    found
+}
+
+/// Evaluate the keyframe track at `tick`, falling back to `default_value` when empty.
+pub fn KeyTrack.evaluate(tr: KeyTrack, tick: i64, default_value: f64) -> f64 {
+    let n = tr.keys.len()
+    if n == 0 { return default_value }
+    if n == 1 || tick <= tr.keys[0].tick { return tr.keys[0].value }
+    if tick >= tr.keys[n - 1].tick { return tr.keys[n - 1].value }
+    for i in 0..(n - 1) {
+        let a = tr.keys[i]
+        let b = tr.keys[i + 1]
+        if tick >= a.tick && tick <= b.tick {
+            let span = b.tick - a.tick
+            if span <= 0 { return b.value }
+            let u = (tick - a.tick).to_f64() / span.to_f64()
+            let w = ease(a.easing, u)
+            return a.value + (b.value - a.value) * w
+        }
+    }
+    tr.keys[n - 1].value
+}

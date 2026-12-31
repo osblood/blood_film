@@ -1,0 +1,70 @@
+namespace film_project
+
+test "demo project validates and has expected multi-track structure" {
+    let p = Project.demo()
+    p.validate()?
+    assert p.media.len() == 6
+    assert p.sequences.len() == 1
+    assert p.sequences[0].duration_ticks() == film_time.TICKS_PER_SECOND * 10
+    assert p.sequences[0].clip_count() == 6
+    assert p.sequences[0].markers.len() == 3
+}
+
+test "split, trim, overwrite, and ripple delete preserve invariants" {
+    let p = Project.new("Edit Test")
+    let sec = film_time.TICKS_PER_SECOND
+    let m1 = p.add_media(MediaItem { id: 0, name: "Shot A", kind: .ColorBars, duration_ticks: sec * 6 })
+    let m2 = p.add_media(MediaItem { id: 0, name: "Shot B", kind: .Gradient, duration_ticks: sec * 4 })
+
+    let c1 = p.add_clip("V1", m1, 0, sec * 4)?
+    let c2 = p.add_clip("V1", m2, sec * 4, sec * 2)?
+    p.validate()?
+
+    // Split c1 at 1.5s.
+    let c1_right = p.split_clip(c1, sec + sec / 2)?
+    p.validate()?
+    assert p.sequences[0].video_tracks[0].clips.len() == 3
+    let right_clip = p.find_clip(c1_right)
+    assert right_clip is .Some(rc) && rc.start_tick == sec + sec / 2 && rc.duration_ticks == sec * 2 + sec / 2
+
+    // Overwrite across the middle splits existing clip cleanly.
+    let _ = p.add_clip("V1", m2, sec * 2, sec)?
+    p.validate()?
+    assert p.sequences[0].video_tracks[0].clips.len() == 5
+
+    // Ripple delete the first clip shifts downstream clips left by 1.5s.
+    assert p.remove_clip(c1, true)?
+    p.validate()?
+    let c2_after = p.find_clip(c2)
+    assert c2_after is .Some(x) && x.start_tick == sec * 4 - (sec + sec / 2)
+}
+
+test "undo and redo history restores snapshots" {
+    let p = Project.new("History Test")
+    let h = History.new()
+    let m = p.add_media(MediaItem { id: 0, name: "Bars", kind: .ColorBars })
+    h.record("Add Clip", p)
+    let _ = p.add_clip("V1", m, 0, film_time.TICKS_PER_SECOND * 2)?
+    assert p.sequences[0].clip_count() == 1
+    assert h.can_undo() && h.undo_label() == "Add Clip"
+
+    let undone = h.undo(p)
+    assert undone is .Some((restored, lbl)) && lbl == "Add Clip" && restored.sequences[0].clip_count() == 0
+    if undone is .Some((restored, _)) { p = restored }
+    assert h.can_redo() && h.redo_label() == "Add Clip"
+
+    let redone = h.redo(p)
+    assert redone is .Some((restored2, _)) && restored2.sequences[0].clip_count() == 1
+}
+
+test "color grade presets and JSON serialization round-trip" {
+    let p = Project.demo()
+    let encoded = std.json.encode(p)
+    let decoded = std.json.decode<Project>(encoded)?
+    decoded.validate()?
+    assert decoded.name == p.name
+    assert decoded.media.len() == p.media.len()
+    assert decoded.sequences[0].duration_ticks() == p.sequences[0].duration_ticks()
+    assert ColorGrade.from_preset(.CinemaWarm).is_active()
+    assert !ColorGrade.neutral().is_active()
+}

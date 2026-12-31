@@ -1,0 +1,74 @@
+namespace film_time
+
+test "frame rates divide TICKS_PER_SECOND cleanly" {
+    assert TICKS_PER_SECOND % FPS_24.frame_duration() == 0
+    assert TICKS_PER_SECOND % FPS_25.frame_duration() == 0
+    assert TICKS_PER_SECOND % FPS_30.frame_duration() == 0
+    assert TICKS_PER_SECOND % FPS_60.frame_duration() == 0
+    assert FPS_23_976.frame_duration() == 10_594_584_000
+    assert FPS_29_97.frame_duration() == 8_475_667_200
+    assert FPS_24.tick_of(24) == TICKS_PER_SECOND
+    assert FPS_24.frame_at(FPS_24.tick_of(48)) == 48
+    assert FPS_24.snap_frame(FPS_24.tick_of(10) + 1000) == FPS_24.tick_of(10)
+}
+
+test "SMPTE non-drop-frame timecode round-trips across rates" {
+    for rate in [FPS_24, FPS_25, FPS_30, FPS_60] {
+        let t = rate.tick_of(rate.timecode_base().to_i64() * 3723 + 11)
+        let tc = format_timecode(t, rate, false)
+        assert tc == "01:02:03:11"
+        assert parse_timecode(tc, rate)? == t
+    }
+}
+
+test "SMPTE 29.97 drop-frame skips :00 and :01 on non-tenth minutes" {
+    // Frame 1799 is 00:00:59;29; frame 1800 jumps to 00:01:00;02.
+    assert format_timecode(FPS_29_97.tick_of(1799), FPS_29_97, true) == "00:00:59;29"
+    assert format_timecode(FPS_29_97.tick_of(1800), FPS_29_97, true) == "00:01:00;02"
+    assert parse_timecode("00:01:00;02", FPS_29_97)? == FPS_29_97.tick_of(1800)
+    // Minute 10 does NOT drop frames: 17982 frames = 00:10:00;00.
+    assert format_timecode(FPS_29_97.tick_of(17982), FPS_29_97, true) == "00:10:00;00"
+    assert parse_timecode("00:10:00;00", FPS_29_97)? == FPS_29_97.tick_of(17982)
+}
+
+test "time range intersection, overlap, and snapping" {
+    let a = TimeRange.new(100, 200)
+    let b = TimeRange.new(250, 200)
+    assert a.overlaps(b)
+    let inter = a.intersection(b)
+    assert inter is .Some(r) && r.start == 250 && r.duration == 50
+    let merged = a.union(b)
+    assert merged.start == 100 && merged.end() == 450
+    assert snap_tick(104, [0, 100, 250], 10) == 100
+    assert snap_tick(125, [0, 100, 250], 10) == 125
+}
+
+test "keyframe track interpolation and easing" {
+    let tr = KeyTrack.new()
+    assert tr.evaluate(50, 0.5) == 0.5
+    tr.set(100, 1.0, .Linear)
+    tr.set(0, 0.0, .Linear)
+    assert std.f64.abs(tr.evaluate(50, 0.0) - 0.5) < 0.0001
+    assert tr.evaluate(-10, 0.0) == 0.0
+    assert tr.evaluate(200, 0.0) == 1.0
+
+    tr.set(0, 0.0, .Hold)
+    assert tr.evaluate(99, 0.0) == 0.0
+    assert tr.evaluate(100, 0.0) == 1.0
+
+    tr.set(0, 0.0, .EaseInOut)
+    assert std.f64.abs(tr.evaluate(50, 0.0) - 0.5) < 0.0001
+    assert tr.evaluate(25, 0.0) < 0.25
+    assert tr.evaluate(75, 0.0) > 0.75
+    assert tr.remove(100)
+    assert tr.keys.len() == 1
+}
+
+test "flexible time arg and timeline interop" {
+    assert parse_time_arg("00:00:01:12", FPS_24)? == FPS_24.tick_of(36)
+    assert parse_time_arg("48f", FPS_24)? == FPS_24.tick_of(48)
+    assert parse_time_arg("2.0", FPS_24)? == TICKS_PER_SECOND * 2
+    assert ticks_to_ns(TICKS_PER_SECOND) == 1_000_000_000
+    let tb = FPS_29_97.to_timebase()?
+    assert tb.num() == 30_000 && tb.den() == 1_001
+}

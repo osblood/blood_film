@@ -1,0 +1,85 @@
+/// Built-in demo project with multi-track clips, transitions, keyframes, color grade, and markers.
+namespace film_project
+
+/// Build a ready-to-edit 10-second 24 fps HD demo sequence for UI scenes, CLI tests, and onboarding.
+pub fn Project.demo() -> Project {
+    let settings = SequenceSettings { width: 1280, height: 720, fps: film_time.FPS_24, drop_frame: false, sample_rate: 48000, channels: 2 }
+    let p = Project.new("Apollo Demo Cut", settings)
+    let fps = film_time.FPS_24
+    let sec = film_time.TICKS_PER_SECOND
+
+    let bars_id = p.add_media(MediaItem {
+        id: 0, name: "SMPTE Bars", kind: .ColorBars, bin: "Generators", reel: "BARS01"
+        width: 1280, height: 720, duration_ticks: sec * 4, fps
+    })
+    let horizon_id = p.add_media(MediaItem {
+        id: 0, name: "Sunset Horizon", kind: .Gradient, bin: "Selects", reel: "A001C01"
+        width: 1280, height: 720, duration_ticks: sec * 6, fps
+        primary_color: ColorU8 { r: 24, g: 52, b: 118, a: 255 }
+        secondary_color: ColorU8 { r: 238, g: 122, b: 56, a: 255 }
+    })
+    let ocean_id = p.add_media(MediaItem {
+        id: 0, name: "Deep Ocean", kind: .Gradient, bin: "Selects", reel: "A002C04"
+        width: 1280, height: 720, duration_ticks: sec * 5, fps
+        primary_color: ColorU8 { r: 14, g: 84, b: 112, a: 255 }
+        secondary_color: ColorU8 { r: 42, g: 176, b: 162, a: 255 }
+    })
+    let title_id = p.add_media(MediaItem {
+        id: 0, name: "Opening Title", kind: .Title, bin: "Graphics", reel: "TITL01"
+        width: 1280, height: 720, duration_ticks: sec * 4, fps
+        primary_color: ColorU8 { r: 18, g: 22, b: 34, a: 220 }
+        secondary_color: ColorU8 { r: 244, g: 204, b: 92, a: 255 }
+        title_text: "BLOOD FILM", subtitle_text: "NATIVE NLE STUDIO"
+    })
+    let tone_a_id = p.add_media(MediaItem {
+        id: 0, name: "Score Bed A", kind: .AudioTone, bin: "Audio", reel: "SND001"
+        duration_ticks: sec * 8, fps, sample_rate: 48000, channels: 2, tone_hz: 220.0
+    })
+    let tone_b_id = p.add_media(MediaItem {
+        id: 0, name: "Cue Chime", kind: .AudioTone, bin: "Audio", reel: "SND002"
+        duration_ticks: sec * 3, fps, sample_rate: 48000, channels: 2, tone_hz: 523.25
+    })
+
+    let c1 = p.add_clip("V1", bars_id, 0, sec * 2, 0, "cyan") ?? 0
+    let c2 = p.add_clip("V1", horizon_id, sec * 2, sec * 4, 0, "amber") ?? 0
+    let c3 = p.add_clip("V1", ocean_id, sec * 6, sec * 4, 0, "teal") ?? 0
+    let c4 = p.add_clip("V2", title_id, sec * 2 + fps.tick_of(12), sec * 3, 0, "violet") ?? 0
+    let a1 = p.add_clip("A1", tone_a_id, 0, sec * 8, 0, "green") ?? 0
+    let _ = p.add_clip("A2", tone_b_id, sec * 6, sec * 3, 0, "rose") ?? 0
+
+    // Apply a cross dissolve and CinemaWarm color grade on the main hero shot (c2).
+    if p.find_clip(c2) is .Some(clip) {
+        clip.transition_in = ClipTransition { kind: .CrossDissolve, duration_ticks: fps.tick_of(16) }
+        clip.grade = ColorGrade.from_preset(.CinemaWarm)
+        let _ = p.update_clip(move clip) ?? false
+    }
+    // Fade in/out on the opening title overlay (c4) via keyframes.
+    if p.find_clip(c4) is .Some(clip) {
+        clip.transform.opacity_keys.set(0, 0.0, .EaseOut)
+        clip.transform.opacity_keys.set(fps.tick_of(12), 0.92, .Linear)
+        clip.transform.opacity_keys.set(sec * 3 - fps.tick_of(12), 0.92, .EaseIn)
+        clip.transform.opacity_keys.set(sec * 3, 0.0, .Linear)
+        let _ = p.update_clip(move clip) ?? false
+    }
+    // Dip to black out on the final shot (c3).
+    if p.find_clip(c3) is .Some(clip) {
+        clip.transition_in = ClipTransition { kind: .WipeLeft, duration_ticks: fps.tick_of(12) }
+        clip.transition_out = ClipTransition { kind: .DipToBlack, duration_ticks: fps.tick_of(18) }
+        let _ = p.update_clip(move clip) ?? false
+    }
+    // Smooth fade-in on score bed audio clip (a1).
+    if p.find_clip(a1) is .Some(clip) {
+        clip.audio.volume_db = -6.0
+        clip.audio.volume_keys.set(0, -36.0, .EaseOut)
+        clip.audio.volume_keys.set(sec, -6.0, .Linear)
+        let _ = p.update_clip(move clip) ?? false
+    }
+    let _ = c1
+    let _ = p.add_marker(0, "Slate", "SMPTE calibration bars", "cyan") ?? 0
+    let _ = p.add_marker(sec * 2, "Act I", "Main horizon title reveal", "amber") ?? 0
+    let _ = p.add_marker(sec * 6, "Act II", "Ocean wipe transition", "green") ?? 0
+    p.sequences[0].playhead_tick = sec * 3
+    p.sequences[0].mark_in = .Some(sec * 2)
+    p.sequences[0].mark_out = .Some(sec * 7)
+    move p
+}

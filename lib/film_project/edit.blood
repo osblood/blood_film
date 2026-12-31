@@ -1,0 +1,415 @@
+/// Non-linear editing algebra and invariant validation for `Project` and `Sequence`.
+namespace film_project
+
+/// Create a fresh project with one default sequence (`V1`, `V2`, `A1`, `A2`).
+pub fn Project.new(name: str, settings: SequenceSettings = SequenceSettings {}) -> Project {
+    let p = Project { name: name.clone(), next_id: 1 }
+    let seq_id = p.alloc_id()
+    let v1 = Track { id: p.alloc_id(), name: "V1", kind: .Video }
+    let v2 = Track { id: p.alloc_id(), name: "V2", kind: .Video }
+    let a1 = Track { id: p.alloc_id(), name: "A1", kind: .Audio }
+    let a2 = Track { id: p.alloc_id(), name: "A2", kind: .Audio }
+    let seq = Sequence {
+        id: seq_id, name: "Main Sequence", settings
+        video_tracks: [move v1, move v2], audio_tracks: [move a1, move a2]
+    }
+    p.sequences.push(move seq)
+    p.active_sequence = 0
+    move p
+}
+
+pub fn Project.alloc_id(mut p: Project) -> u64 {
+    let id = p.next_id
+    p.next_id += 1
+    id
+}
+
+pub fn Project.find_media(p: Project, media_id: u64) -> Option<MediaItem> {
+    for m in p.media {
+        if m.id == media_id { return .Some(m.clone()) }
+    }
+    .None
+}
+
+pub fn Project.add_media(mut p: Project, move item: MediaItem) -> u64 {
+    let id = if item.id == 0 { p.alloc_id() } else { item.id }
+    if id >= p.next_id { p.next_id = id + 1 }
+    item.id = id
+    p.media.push(move item)
+    id
+}
+
+pub fn Project.active_seq_index(p: Project) -> u64 fails { ProjectError } {
+    if p.sequences.len() == 0 { fail ProjectError { detail: "project has no sequences" } }
+    if p.active_sequence >= p.sequences.len() { 0 } else { p.active_sequence }
+}
+
+/// Total duration of a sequence in ticks (latest clip end across all tracks).
+pub fn Sequence.duration_ticks(seq: Sequence) -> i64 {
+    let end: i64 = 0
+    for tr in seq.video_tracks {
+        for c in tr.clips { if c.end_tick() > end { end = c.end_tick() } }
+    }
+    for tr in seq.audio_tracks {
+        for c in tr.clips { if c.end_tick() > end { end = c.end_tick() } }
+    }
+    end
+}
+
+/// Count all clips across video and audio tracks.
+pub fn Sequence.clip_count(seq: Sequence) -> u64 {
+    let n: u64 = 0
+    for tr in seq.video_tracks { n += tr.clips.len() }
+    for tr in seq.audio_tracks { n += tr.clips.len() }
+    n
+}
+
+/// Sort clips on a track by `start_tick`.
+pub fn Track.sort_clips(mut tr: Track) {
+    let n = tr.clips.len()
+    if n < 2 { return }
+    for i in 1..n {
+        let j = i
+        while j > 0 && tr.clips[j - 1].start_tick > tr.clips[j].start_tick {
+            let tmp = tr.clips[j - 1].clone()
+            tr.clips[j - 1] = tr.clips[j].clone()
+            tr.clips[j] = move tmp
+            j -= 1
+        }
+    }
+}
+
+/// Overwrite-place `clip` onto `track`, trimming or splitting any existing overlapping clips so
+/// the track maintains its non-overlapping invariant.
+pub fn Track.place_overwrite(mut tr: Track, move clip: Clip, next_id_in: u64) -> u64 fails { ProjectError } {
+    let next_id = next_id_in
+    if tr.locked { fail ProjectError { detail: "track ${tr.name} is locked" } }
+    if clip.duration_ticks <= 0 { fail ProjectError { detail: "clip duration must be positive" } }
+    if clip.start_tick < 0 { fail ProjectError { detail: "clip start tick cannot be negative" } }
+    let new_start = clip.start_tick
+    let new_end = clip.end_tick()
+    let kept: Vec<Clip> = []
+    for existing in tr.clips {
+        let ex_start = existing.start_tick
+        let ex_end = existing.end_tick()
+        if ex_end <= new_start || ex_start >= new_end {
+            kept.push(existing.clone())
+        } else if ex_start < new_start && ex_end > new_end {
+            // Existing clip spans completely across new clip: split into left and right pieces.
+            let left = existing.clone()
+            left.duration_ticks = new_start - ex_start
+            left.transition_out = ClipTransition {}
+            kept.push(move left)
+            let right = existing.clone()
+            right.id = next_id
+            next_id += 1
+            let cut_delta = new_end - ex_start
+            right.start_tick = new_end
+            right.source_in_tick = existing.source_in_tick + std.f64.round(cut_delta.to_f64() * existing.speed).to_i64()
+            right.duration_ticks = ex_end - new_end
+            right.transition_in = ClipTransition {}
+            kept.push(move right)
+        } else if ex_start < new_start {
+            let left = existing.clone()
+            left.duration_ticks = new_start - ex_start
+            left.transition_out = ClipTransition {}
+            kept.push(move left)
+        } else if ex_end > new_end {
+            let right = existing.clone()
+            let trim = new_end - ex_start
+            right.start_tick = new_end
+            right.source_in_tick = existing.source_in_tick + std.f64.round(trim.to_f64() * existing.speed).to_i64()
+            right.duration_ticks = ex_end - new_end
+            right.transition_in = ClipTransition {}
+            kept.push(move right)
+        }
+        // Else completely covered: drop existing.
+    }
+    kept.push(move clip)
+    tr.clips = move kept
+    tr.sort_clips()
+    next_id
+}
+
+/// Add a new video or audio track to the active sequence.
+pub fn Project.add_track(mut p: Project, kind: TrackKind, name: str) -> u64 fails { ProjectError } {
+    let si = p.active_seq_index()?
+    let id = p.alloc_id()
+    let tr = Track { id, name: name.clone(), kind }
+    match kind {
+        .Video => p.sequences[si].video_tracks.push(move tr)
+        .Audio => p.sequences[si].audio_tracks.push(move tr)
+    }
+    id
+}
+
+/// Place a clip on the named track (`"V1"`, `"A1"`, ...) of the active sequence.
+pub fn Project.add_clip(
+    mut p: Project, track_name: str, media_id: u64, start_tick: i64, duration_ticks: i64, source_in_tick: i64 = 0, label_color: str = "blue"
+) -> u64 fails { ProjectError } {
+    let si = p.active_seq_index()?
+    let .Some(media) = p.find_media(media_id) else {
+        fail ProjectError { detail: "media item $media_id not found" }
+    }
+    let dur = if duration_ticks > 0 { duration_ticks } else { media.duration_ticks }
+    let clip_id = p.alloc_id()
+    let clip = Clip {
+        id: clip_id, media_id, name: media.name.clone()
+        start_tick, source_in_tick, duration_ticks: dur, label_color: label_color.clone()
+    }
+    for i in 0..p.sequences[si].video_tracks.len() {
+        if p.sequences[si].video_tracks[i].name == track_name {
+            let next = p.sequences[si].video_tracks[i].place_overwrite(move clip, p.next_id)?
+            p.next_id = next
+            return clip_id
+        }
+    }
+    for i in 0..p.sequences[si].audio_tracks.len() {
+        if p.sequences[si].audio_tracks[i].name == track_name {
+            let next = p.sequences[si].audio_tracks[i].place_overwrite(move clip, p.next_id)?
+            p.next_id = next
+            return clip_id
+        }
+    }
+    fail ProjectError { detail: "track $track_name not found" }
+}
+
+/// Remove a clip by ID. If `ripple` is true, shifts all subsequent clips on that track left by the clip's duration.
+pub fn Project.remove_clip(mut p: Project, clip_id: u64, ripple: bool) -> bool fails { ProjectError } {
+    let si = p.active_seq_index()?
+    for i in 0..p.sequences[si].video_tracks.len() {
+        if remove_from_track(mut p.sequences[si].video_tracks[i], clip_id, ripple)? { return true }
+    }
+    for i in 0..p.sequences[si].audio_tracks.len() {
+        if remove_from_track(mut p.sequences[si].audio_tracks[i], clip_id, ripple)? { return true }
+    }
+    false
+}
+
+priv fn remove_from_track(mut tr: Track, clip_id: u64, ripple: bool) -> bool fails { ProjectError } {
+    let found_idx: Option<u64> = .None
+    for i in 0..tr.clips.len() {
+        if tr.clips[i].id == clip_id {
+            found_idx = .Some(i)
+            break
+        }
+    }
+    let .Some(idx) = found_idx else { return false }
+    if tr.locked { fail ProjectError { detail: "track ${tr.name} is locked" } }
+    let removed = tr.clips[idx].clone()
+    let out: Vec<Clip> = []
+    for i in 0..tr.clips.len() {
+        if i == idx { continue }
+        let c = tr.clips[i].clone()
+        if ripple && c.start_tick >= removed.end_tick() {
+            c.start_tick = std.num.max(0, c.start_tick - removed.duration_ticks)
+        }
+        out.push(move c)
+    }
+    tr.clips = move out
+    true
+}
+
+/// Split (razor) a clip at `split_tick`. Returns the newly created right-hand clip ID.
+pub fn Project.split_clip(mut p: Project, clip_id: u64, split_tick: i64) -> u64 fails { ProjectError } {
+    let si = p.active_seq_index()?
+    let new_id = p.alloc_id()
+    for i in 0..p.sequences[si].video_tracks.len() {
+        if split_in_track(mut p.sequences[si].video_tracks[i], clip_id, split_tick, new_id)? { return new_id }
+    }
+    for i in 0..p.sequences[si].audio_tracks.len() {
+        if split_in_track(mut p.sequences[si].audio_tracks[i], clip_id, split_tick, new_id)? { return new_id }
+    }
+    fail ProjectError { detail: "clip $clip_id not found or split tick outside clip bounds" }
+}
+
+priv fn split_in_track(mut tr: Track, clip_id: u64, split_tick: i64, new_id: u64) -> bool fails { ProjectError } {
+    for i in 0..tr.clips.len() {
+        if tr.clips[i].id != clip_id { continue }
+        if tr.locked { fail ProjectError { detail: "track ${tr.name} is locked" } }
+        let c = tr.clips[i].clone()
+        if split_tick <= c.start_tick || split_tick >= c.end_tick() {
+            fail ProjectError { detail: "split tick must lie strictly inside clip bounds" }
+        }
+        let left_dur = split_tick - c.start_tick
+        let right_dur = c.duration_ticks - left_dur
+        let left = c.clone()
+        left.duration_ticks = left_dur
+        left.transition_out = ClipTransition {}
+        let right = c.clone()
+        right.id = new_id
+        right.start_tick = split_tick
+        right.source_in_tick = c.source_in_tick + std.f64.round(left_dur.to_f64() * c.speed).to_i64()
+        right.duration_ticks = right_dur
+        right.transition_in = ClipTransition {}
+        tr.clips[i] = move left
+        tr.clips.push(move right)
+        tr.sort_clips()
+        return true
+    }
+    false
+}
+
+/// Split every unlocked clip spanning `split_tick` across all tracks (Premiere `Add Edit`).
+pub fn Project.razor_all(mut p: Project, split_tick: i64) -> Vec<u64> fails { ProjectError } {
+    let si = p.active_seq_index()?
+    let targets: Vec<u64> = []
+    for tr in p.sequences[si].video_tracks {
+        if tr.locked { continue }
+        for c in tr.clips {
+            if split_tick > c.start_tick && split_tick < c.end_tick() { targets.push(c.id) }
+        }
+    }
+    for tr in p.sequences[si].audio_tracks {
+        if tr.locked { continue }
+        for c in tr.clips {
+            if split_tick > c.start_tick && split_tick < c.end_tick() { targets.push(c.id) }
+        }
+    }
+    let created: Vec<u64> = []
+    for cid in targets {
+        created.push(p.split_clip(cid, split_tick)?)
+    }
+    move created
+}
+
+/// Trim the head (`in_delta`) and/or tail (`out_delta`) of a clip. With `ripple = true`, downstream clips shift.
+pub fn Project.trim_clip(mut p: Project, clip_id: u64, new_start: i64, new_duration: i64, ripple: bool) -> () fails { ProjectError } {
+    if new_start < 0 || new_duration <= 0 {
+        fail ProjectError { detail: "trim requires non-negative start and positive duration" }
+    }
+    let si = p.active_seq_index()?
+    for i in 0..p.sequences[si].video_tracks.len() {
+        if trim_in_track(mut p.sequences[si].video_tracks[i], clip_id, new_start, new_duration, ripple)? { return }
+    }
+    for i in 0..p.sequences[si].audio_tracks.len() {
+        if trim_in_track(mut p.sequences[si].audio_tracks[i], clip_id, new_start, new_duration, ripple)? { return }
+    }
+    fail ProjectError { detail: "clip $clip_id not found" }
+}
+
+priv fn trim_in_track(mut tr: Track, clip_id: u64, new_start: i64, new_duration: i64, ripple: bool) -> bool fails { ProjectError } {
+    for i in 0..tr.clips.len() {
+        if tr.clips[i].id != clip_id { continue }
+        if tr.locked { fail ProjectError { detail: "track ${tr.name} is locked" } }
+        let old = tr.clips[i].clone()
+        let old_end = old.end_tick()
+        let start_delta = new_start - old.start_tick
+        let new_source_in = std.num.max(0, old.source_in_tick + std.f64.round(start_delta.to_f64() * old.speed).to_i64())
+        tr.clips[i].start_tick = new_start
+        tr.clips[i].source_in_tick = new_source_in
+        tr.clips[i].duration_ticks = new_duration
+        let end_delta = tr.clips[i].end_tick() - old_end
+        if ripple && end_delta != 0 {
+            for j in (i + 1)..tr.clips.len() {
+                tr.clips[j].start_tick = std.num.max(0, tr.clips[j].start_tick + end_delta)
+            }
+        }
+        tr.sort_clips()
+        return true
+    }
+    false
+}
+
+/// Move a clip to a new `start_tick` on its current track (using overwrite placement).
+pub fn Project.move_clip(mut p: Project, clip_id: u64, new_start: i64) -> () fails { ProjectError } {
+    if new_start < 0 { fail ProjectError { detail: "new start tick cannot be negative" } }
+    let si = p.active_seq_index()?
+    for i in 0..p.sequences[si].video_tracks.len() {
+        if move_in_track(mut p.sequences[si].video_tracks[i], clip_id, new_start, mut p.next_id)? { return }
+    }
+    for i in 0..p.sequences[si].audio_tracks.len() {
+        if move_in_track(mut p.sequences[si].audio_tracks[i], clip_id, new_start, mut p.next_id)? { return }
+    }
+    fail ProjectError { detail: "clip $clip_id not found" }
+}
+
+priv fn move_in_track(mut tr: Track, clip_id: u64, new_start: i64, mut next_id: u64) -> bool fails { ProjectError } {
+    let found: Option<Clip> = .None
+    let rest: Vec<Clip> = []
+    for c in tr.clips {
+        if c.id == clip_id { found = .Some(c.clone()) } else { rest.push(c.clone()) }
+    }
+    let .Some(clip) = found else { return false }
+    if tr.locked { fail ProjectError { detail: "track ${tr.name} is locked" } }
+    clip.start_tick = new_start
+    tr.clips = move rest
+    next_id = tr.place_overwrite(move clip, next_id)?
+    true
+}
+
+/// Find a clip by ID across the active sequence.
+pub fn Project.find_clip(p: Project, clip_id: u64) -> Option<Clip> {
+    if p.sequences.len() == 0 { return .None }
+    let si = if p.active_sequence < p.sequences.len() { p.active_sequence } else { 0 }
+    for tr in p.sequences[si].video_tracks {
+        for c in tr.clips { if c.id == clip_id { return .Some(c.clone()) } }
+    }
+    for tr in p.sequences[si].audio_tracks {
+        for c in tr.clips { if c.id == clip_id { return .Some(c.clone()) } }
+    }
+    .None
+}
+
+/// Replace an existing clip by ID in place.
+pub fn Project.update_clip(mut p: Project, move updated: Clip) -> bool fails { ProjectError } {
+    let si = p.active_seq_index()?
+    for i in 0..p.sequences[si].video_tracks.len() {
+        for j in 0..p.sequences[si].video_tracks[i].clips.len() {
+            if p.sequences[si].video_tracks[i].clips[j].id == updated.id {
+                p.sequences[si].video_tracks[i].clips[j] = move updated
+                return true
+            }
+        }
+    }
+    for i in 0..p.sequences[si].audio_tracks.len() {
+        for j in 0..p.sequences[si].audio_tracks[i].clips.len() {
+            if p.sequences[si].audio_tracks[i].clips[j].id == updated.id {
+                p.sequences[si].audio_tracks[i].clips[j] = move updated
+                return true
+            }
+        }
+    }
+    false
+}
+
+/// Add a marker to the active sequence, keeping markers sorted by tick.
+pub fn Project.add_marker(mut p: Project, tick: i64, name: str, comment: str = "", color: str = "green") -> u64 fails { ProjectError } {
+    let si = p.active_seq_index()?
+    let id = p.alloc_id()
+    p.sequences[si].markers.push(Marker { id, tick: std.num.max(0, tick), name: name.clone(), comment: comment.clone(), color: color.clone() })
+    let ms = p.sequences[si].markers.len()
+    let i = ms - 1
+    while i > 0 && p.sequences[si].markers[i - 1].tick > p.sequences[si].markers[i].tick {
+        let tmp = p.sequences[si].markers[i - 1].clone()
+        p.sequences[si].markers[i - 1] = p.sequences[si].markers[i].clone()
+        p.sequences[si].markers[i] = move tmp
+        i -= 1
+    }
+    id
+}
+
+/// Validate sequence invariants: sorted clips, no overlaps, positive durations, valid media references.
+pub fn Project.validate(p: Project) -> () fails { ProjectError } {
+    for seq in p.sequences {
+        for tr in seq.video_tracks { validate_track(p, tr)? }
+        for tr in seq.audio_tracks { validate_track(p, tr)? }
+    }
+}
+
+priv fn validate_track(p: Project, tr: Track) -> () fails { ProjectError } {
+    let prev_end: i64 = 0
+    let first = true
+    for c in tr.clips {
+        if c.duration_ticks <= 0 { fail ProjectError { detail: "clip ${c.id} has non-positive duration" } }
+        if c.start_tick < 0 { fail ProjectError { detail: "clip ${c.id} has negative start" } }
+        if !first && c.start_tick < prev_end {
+            fail ProjectError { detail: "overlapping clips on track ${tr.name} near tick ${c.start_tick}" }
+        }
+        if p.find_media(c.media_id) is .None {
+            fail ProjectError { detail: "clip ${c.id} references missing media ${c.media_id}" }
+        }
+        prev_end = c.end_tick()
+        first = false
+    }
+}

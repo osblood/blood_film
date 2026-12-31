@@ -1,0 +1,214 @@
+/// Exact integer tick math, rational frame rates, ranges, and snapping.
+///
+/// Mirrors FilmCraft's exact time base: 254,016,000,000 ticks per second divides cleanly
+/// by every standard broadcast frame rate (23.976, 24, 25, 29.97, 30, 48, 50, 59.94, 60, 120)
+/// and every common audio sample rate (8 kHz to 192 kHz, including 44.1 kHz).
+namespace film_time
+
+/// 254,016,000,000 ticks per second = 2^12 * 3^3 * 5^5 * 7^2 * 1001 / ... exact integer LCM.
+pub const TICKS_PER_SECOND: i64 = 254_016_000_000
+
+/// Error raised when parsing or constructing invalid time values.
+pub struct TimeError {
+    pub detail: str
+}
+
+/// Rational frame rate (`num / den` frames per second).
+@derive(Copy, Eq, std.Json)
+pub struct FrameRate {
+    pub num: u64 = 24
+    pub den: u64 = 1
+}
+
+/// Standard cinema and broadcast frame rate presets.
+pub const FPS_23_976: FrameRate = FrameRate { num: 24_000, den: 1_001 }
+pub const FPS_24: FrameRate = FrameRate { num: 24, den: 1 }
+pub const FPS_25: FrameRate = FrameRate { num: 25, den: 1 }
+pub const FPS_29_97: FrameRate = FrameRate { num: 30_000, den: 1_001 }
+pub const FPS_30: FrameRate = FrameRate { num: 30, den: 1 }
+pub const FPS_50: FrameRate = FrameRate { num: 50, den: 1 }
+pub const FPS_59_94: FrameRate = FrameRate { num: 60_000, den: 1_001 }
+pub const FPS_60: FrameRate = FrameRate { num: 60, den: 1 }
+
+/// Parse a common frame rate string such as `"24"`, `"23.976"`, `"29.97"`, `"30"`, `"60"`.
+pub fn FrameRate.parse(text: str) -> FrameRate fails { TimeError } {
+    match text.trim() {
+        "23.976" | "23.98" | "24000/1001" => FPS_23_976
+        "24" | "24.0" | "24/1" => FPS_24
+        "25" | "25.0" | "25/1" => FPS_25
+        "29.97" | "30000/1001" => FPS_29_97
+        "30" | "30.0" | "30/1" => FPS_30
+        "50" | "50.0" | "50/1" => FPS_50
+        "59.94" | "60000/1001" => FPS_59_94
+        "60" | "60.0" | "60/1" => FPS_60
+        other => fail TimeError { detail: "unsupported frame rate: $other" }
+    }
+}
+
+/// Human-readable label for display.
+pub fn FrameRate.label(r: FrameRate) -> str {
+    if r == FPS_23_976 { return "23.976 fps" }
+    if r == FPS_29_97 { return "29.97 fps" }
+    if r == FPS_59_94 { return "59.94 fps" }
+    if r.den == 1 { return "${r.num} fps" }
+    "${r.num}/${r.den} fps"
+}
+
+/// Floating-point frames per second (for display or audio resampling).
+pub fn FrameRate.to_f64(r: FrameRate) -> f64 {
+    if r.den == 0 { return 24.0 }
+    r.num.to_f64() / r.den.to_f64()
+}
+
+/// Nominal integer timecode base (24 for 23.976, 30 for 29.97, 60 for 59.94).
+pub fn FrameRate.timecode_base(r: FrameRate) -> u64 {
+    if r.den == 0 { return 24 }
+    let whole = (r.num + r.den / 2) / r.den
+    if whole == 0 { 1 } else { whole }
+}
+
+/// True for NTSC drop-frame rates (29.97 and 59.94).
+pub fn FrameRate.supports_drop_frame(r: FrameRate) -> bool {
+    r == FPS_29_97 || r == FPS_59_94
+}
+
+/// Exact integer ticks per frame.
+pub fn FrameRate.frame_duration(r: FrameRate) -> i64 {
+    if r.num == 0 { return TICKS_PER_SECOND / 24 }
+    (TICKS_PER_SECOND / r.num.to_i64()) * r.den.to_i64()
+}
+
+/// Convert an integer frame index to exact ticks.
+pub fn FrameRate.tick_of(r: FrameRate, frame: i64) -> i64 {
+    frame * r.frame_duration()
+}
+
+/// Floor frame index containing `tick`.
+pub fn FrameRate.frame_at(r: FrameRate, tick: i64) -> i64 {
+    let fd = r.frame_duration()
+    if fd <= 0 { return 0 }
+    if tick >= 0 { tick / fd } else { -((-tick + fd - 1) / fd) }
+}
+
+/// Nearest frame index to `tick`.
+pub fn FrameRate.frame_round(r: FrameRate, tick: i64) -> i64 {
+    let fd = r.frame_duration()
+    if fd <= 0 { return 0 }
+    if tick >= 0 { (tick + fd / 2) / fd } else { -((-tick + fd / 2) / fd) }
+}
+
+/// Snap `tick` to the nearest frame boundary.
+pub fn FrameRate.snap_frame(r: FrameRate, tick: i64) -> i64 {
+    r.tick_of(r.frame_round(tick))
+}
+
+/// Convert `FrameRate` into Blood's first-party `timeline.Timebase`.
+pub fn FrameRate.to_timebase(r: FrameRate) -> timeline.Timebase fails { TimeError } {
+    timeline.Timebase.new(r.num, r.den) catch {
+        timeline.Error.Timeline { detail } => fail TimeError { detail }
+    }
+}
+
+/// Convert floating-point seconds into ticks.
+pub fn ticks_from_seconds(seconds: f64) -> i64 {
+    std.f64.round(seconds * TICKS_PER_SECOND.to_f64()).to_i64()
+}
+
+/// Convert ticks into floating-point seconds.
+pub fn ticks_to_seconds(ticks: i64) -> f64 {
+    ticks.to_f64() / TICKS_PER_SECOND.to_f64()
+}
+
+/// Convert ticks into nanoseconds for interop with Blood's `timeline` package.
+pub fn ticks_to_ns(ticks: i64) -> u64 {
+    if ticks <= 0 { return 0 }
+    // TICKS_PER_SECOND = 254_016_000_000 = 254.016 * 1e9; scale carefully to avoid overflow.
+    let whole_s = ticks / TICKS_PER_SECOND
+    let rem = ticks % TICKS_PER_SECOND
+    (whole_s.to_u64() * 1_000_000_000) + ((rem.to_f64() * 1_000_000_000.0) / TICKS_PER_SECOND.to_f64()).to_u64()
+}
+
+/// Convert nanoseconds into exact ticks.
+pub fn ticks_from_ns(ns: u64) -> i64 {
+    let whole_s = (ns / 1_000_000_000).to_i64()
+    let rem = (ns % 1_000_000_000).to_f64()
+    whole_s * TICKS_PER_SECOND + std.f64.round(rem * 254.016).to_i64()
+}
+
+/// Convert audio sample index at `sample_rate` Hz to ticks.
+pub fn ticks_from_samples(samples: i64, sample_rate: u32) -> i64 {
+    if sample_rate == 0 { return 0 }
+    let sr = sample_rate.to_i64()
+    let whole_s = samples / sr
+    let rem = samples % sr
+    whole_s * TICKS_PER_SECOND + (rem * (TICKS_PER_SECOND / sr))
+}
+
+/// Convert ticks to audio sample index at `sample_rate` Hz.
+pub fn ticks_to_samples(ticks: i64, sample_rate: u32) -> i64 {
+    if sample_rate == 0 { return 0 }
+    let sr = sample_rate.to_i64()
+    let step = TICKS_PER_SECOND / sr
+    if step <= 0 { return 0 }
+    ticks / step
+}
+
+/// Half-open timeline range `[start, start + duration)`.
+@derive(Copy, Eq, std.Json)
+pub struct TimeRange {
+    pub start: i64 = 0
+    pub duration: i64 = 0
+}
+
+pub fn TimeRange.new(start: i64, duration: i64) -> TimeRange {
+    TimeRange { start, duration: if duration < 0 { 0 } else { duration } }
+}
+
+pub fn TimeRange.from_bounds(start: i64, end: i64) -> TimeRange {
+    if end <= start { TimeRange { start, duration: 0 } } else { TimeRange { start, duration: end - start } }
+}
+
+pub fn TimeRange.end(r: TimeRange) -> i64 { r.start + r.duration }
+
+pub fn TimeRange.is_empty(r: TimeRange) -> bool { r.duration <= 0 }
+
+pub fn TimeRange.contains(r: TimeRange, tick: i64) -> bool {
+    tick >= r.start && tick < r.end()
+}
+
+pub fn TimeRange.overlaps(a: TimeRange, b: TimeRange) -> bool {
+    !a.is_empty() && !b.is_empty() && a.start < b.end() && b.start < a.end()
+}
+
+pub fn TimeRange.intersection(a: TimeRange, b: TimeRange) -> Option<TimeRange> {
+    let s = std.num.max(a.start, b.start)
+    let e = std.num.min(a.end(), b.end())
+    if e <= s { .None } else { .Some(TimeRange { start: s, duration: e - s }) }
+}
+
+pub fn TimeRange.union(a: TimeRange, b: TimeRange) -> TimeRange {
+    if a.is_empty() { return b }
+    if b.is_empty() { return a }
+    let s = std.num.min(a.start, b.start)
+    let e = std.num.max(a.end(), b.end())
+    TimeRange { start: s, duration: e - s }
+}
+
+pub fn TimeRange.clamp(r: TimeRange, tick: i64) -> i64 {
+    std.num.clamp(tick, r.start, r.end())
+}
+
+/// Snap `tick` to the nearest target in `targets` if within `tolerance` ticks; otherwise return `tick`.
+pub fn snap_tick(tick: i64, targets: [i64], tolerance: i64) -> i64 {
+    if tolerance <= 0 { return tick }
+    let best = tick
+    let best_dist = tolerance + 1
+    for t in targets {
+        let d = if t >= tick { t - tick } else { tick - t }
+        if d <= tolerance && d < best_dist {
+            best_dist = d
+            best = t
+        }
+    }
+    best
+}

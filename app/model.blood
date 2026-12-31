@@ -1,0 +1,543 @@
+/// Elm-style UI model, messages, scene presets, and state transitions for Blood Film (`hfilm`).
+namespace hfilm
+
+/// Preview resolution for fast interactive Program Monitor rendering.
+pub const PREVIEW_W: u32 = 160
+pub const PREVIEW_H: u32 = 90
+
+pub const SCENES: [str; 5] = ["timeline", "empty", "color_grade", "audio_mix", "export"]
+
+/// Every interactive user action in the Blood Film desktop UI.
+pub enum Msg {
+    WorkspaceTab { nav: poraui.Navigation }
+    ToggleTheme
+    Undo
+    Redo
+    /// Transport
+    PlayToggle
+    SeekStart
+    StepFrames { delta: i64 }
+    ScrubFrame { frame: f32 }
+    SetMarkIn
+    SetMarkOut
+    SplitAtPlayhead
+    RippleDeleteSelected
+    AddMarker
+    /// Media bin & generators
+    AddGenerator { kind: film_project.MediaKind }
+    PlaceMedia { media_id: u64 }
+    /// Timeline selection & track controls
+    SelectClip { clip_id: u64 }
+    ToggleVideoTrackVisible { index: u64 }
+    ToggleAudioTrackMute { index: u64 }
+    ToggleAudioTrackSolo { index: u64 }
+    SetAudioTrackVolume { index: u64, db: f32 }
+    SetAudioTrackPan { index: u64, pan: f32 }
+    /// Clip Edit inspector
+    SetClipOpacity { value: f32 }
+    SetClipScale { value: f32 }
+    SetClipTransition { kind: film_project.TransitionKind }
+    /// Color grading inspector
+    ToggleGradeEnabled
+    ApplyPreset { preset: film_project.ColorPreset }
+    SetExposure { value: f32 }
+    SetContrast { value: f32 }
+    SetSaturation { value: f32 }
+    SetTemperature { value: f32 }
+    SetLift { value: f32 }
+    SetGamma { value: f32 }
+    SetGain { value: f32 }
+    ResetGrade
+    /// Export inspector
+    SelectExportFormat { format: u64 }
+    SetExportPath { text: str }
+    TriggerExport
+    DismissNotice
+}
+
+/// Complete desktop editor model.
+pub struct Model {
+    pub theme: poraui.theme.Theme
+    pub dark: bool = true
+    pub session: film_engine.Session
+    pub playing: bool = false
+    /// Cached composited preview frame at the current playhead.
+    pub preview: film_render.FrameBuffer
+    /// Cached 64-column luma waveform & RGB parade for the Color workspace.
+    pub scopes: film_render.ScopeSummary
+    /// Cached stereo peak meters for the Audio workspace.
+    pub meters: film_render.AudioMeters
+    /// GPU texture handle uploaded by `ui_debug.run_with_window` (absent in headless capture).
+    pub monitor_image: ui.ImageId = ui.ImageId.none()
+    /// True whenever `preview` changed and needs GPU re-upload.
+    pub frame_dirty: bool = true
+    /// Pending GPU texture ID to release after replacement.
+    pub stale_image: Option<ui.ImageId> = .None
+    /// Export workspace selection (0=PNG, 1=JPEG, 2=FFV1, 3=WAV, 4=EDL, 5=FCPXML, 6=OTIO, 7=.bfilm).
+    pub export_format: u64 = 0
+    pub export_path: str = "target/export_frame.png"
+    /// Pending host export request processed in the live window loop.
+    pub pending_export: bool = false
+    /// Transient status banner message & semantic tone.
+    pub notice: str = ""
+    pub notice_color: poraui.core.Color = .Success
+}
+
+pub fn Model.from_session(move session: film_engine.Session, dark: bool) -> Model {
+    let theme = poraui.theme.Theme.skin(if dark { .Dark } else { .Light }, .Default)
+    let m = Model {
+        theme, dark, session: move session
+        preview: film_render.FrameBuffer.black(PREVIEW_W, PREVIEW_H)
+        scopes: film_render.ScopeSummary {}
+        meters: film_render.AudioMeters {}
+    }
+    m.refresh_preview()
+    move m
+}
+
+/// Re-composite the preview frame, video scopes, and audio meters at the current playhead.
+pub fn Model.refresh_preview(mut m: Model) {
+    let tick = m.session.playhead()
+    let si = m.session.seq_idx()
+    m.preview = film_render.render_frame_procedural(m.session.project, si, tick, PREVIEW_W, PREVIEW_H)
+    m.scopes = film_render.compute_scopes(m.preview)
+    provide { std.sys.MemFs } {
+        let slice_dur = film_time.TICKS_PER_SECOND / 12
+        let buf = film_render.mix_audio(m.session.project, si, tick, slice_dur)
+        m.meters = film_render.measure_audio(buf)
+    }
+    m.frame_dirty = true
+}
+
+/// Build named deterministic scenes for `--scene` / `--snap` capture and harness tests.
+pub fn scene(name: str, dark: bool) -> Model {
+    match name {
+        "empty" => {
+            let s = film_engine.Session.new("New Project")
+            Model.from_session(move s, dark)
+        }
+        "color_grade" => {
+            let s = film_engine.Session.demo()
+            s.workspace = .Color
+            Model.from_session(move s, dark)
+        }
+        "audio_mix" => {
+            let s = film_engine.Session.demo()
+            s.workspace = .Audio
+            Model.from_session(move s, dark)
+        }
+        "export" => {
+            let s = film_engine.Session.demo()
+            s.workspace = .Export
+            Model.from_session(move s, dark)
+        }
+        _ => {
+            let s = film_engine.Session.demo()
+            s.workspace = .Edit
+            Model.from_session(move s, dark)
+        }
+    }
+}
+
+/// Return the currently selected clip, falling back to the clip under the playhead on V1.
+pub fn Model.active_clip(m: Model) -> Option<film_project.Clip> {
+    if m.session.selected_clip_id is .Some(cid) {
+        if m.session.project.find_clip(cid) is .Some(c) { return .Some(c) }
+    }
+    if m.session.project.sequences.len() == 0 { return .None }
+    let seq = m.session.project.sequences[m.session.seq_idx()].clone()
+    let t = seq.playhead_tick
+    for tr in seq.video_tracks {
+        for c in tr.clips {
+            if t >= c.start_tick && t < c.end_tick() { return .Some(c.clone()) }
+        }
+    }
+    for tr in seq.video_tracks {
+        if tr.clips.len() > 0 { return .Some(tr.clips[0].clone()) }
+    }
+    .None
+}
+
+/// Total sequence duration in frames (minimum 240 frames = 10 s at 24 fps so scrubber is always usable).
+pub fn Model.total_frames(m: Model) -> i64 {
+    if m.session.project.sequences.len() == 0 { return 240 }
+    let seq = m.session.project.sequences[m.session.seq_idx()].clone()
+    let dur_f = seq.settings.fps.frame_round(seq.duration_ticks())
+    std.num.max(240i64, dur_f)
+}
+
+/// Update model state in response to `msg`.
+pub fn apply_msg(mut s: Model, msg: Msg, mut cmds: ui.Cmds<Msg>) {
+    match msg {
+        .WorkspaceTab { nav } => {
+            s.session.workspace = match nav.index {
+                1 => .Color
+                2 => .Audio
+                3 => .Export
+                _ => .Edit
+            }
+            if nav.from_key { cmds.focus(nav.target) }
+        }
+        .ToggleTheme => {
+            s.dark = !s.dark
+            s.theme = poraui.theme.Theme.skin(if s.dark { .Dark } else { .Light }, .Default)
+        }
+        .Undo => {
+            if s.session.undo() is .Some(lbl) {
+                s.notice = "Undid: $lbl"
+                s.notice_color = .Accent
+                s.refresh_preview()
+            }
+        }
+        .Redo => {
+            if s.session.redo() is .Some(lbl) {
+                s.notice = "Redid: $lbl"
+                s.notice_color = .Accent
+                s.refresh_preview()
+            }
+        }
+        .PlayToggle => s.playing = !s.playing
+        .SeekStart => {
+            let si = s.session.seq_idx()
+            if s.session.project.sequences.len() > 0 {
+                s.session.project.sequences[si].playhead_tick = 0
+                s.playing = false
+                s.refresh_preview()
+            }
+        }
+        .StepFrames { delta } => {
+            let si = s.session.seq_idx()
+            if s.session.project.sequences.len() > 0 {
+                let fps = s.session.settings().fps
+                let max_t = fps.tick_of(s.total_frames())
+                let next = std.num.clamp(s.session.playhead() + fps.tick_of(delta), 0, max_t)
+                s.session.project.sequences[si].playhead_tick = next
+                s.refresh_preview()
+            }
+        }
+        .ScrubFrame { frame } => {
+            let si = s.session.seq_idx()
+            if s.session.project.sequences.len() > 0 {
+                let fps = s.session.settings().fps
+                let f = std.num.clamp(std.f32.round(frame).to_i64(), 0, s.total_frames())
+                s.session.project.sequences[si].playhead_tick = fps.tick_of(f)
+                s.refresh_preview()
+            }
+        }
+        .SetMarkIn => {
+            let si = s.session.seq_idx()
+            if s.session.project.sequences.len() > 0 {
+                let t = s.session.playhead()
+                s.session.project.sequences[si].mark_in = .Some(t)
+                let tc = film_time.format_timecode(t, s.session.settings().fps, s.session.settings().drop_frame)
+                s.notice = "Mark In set at $tc"
+                s.notice_color = .Accent
+            }
+        }
+        .SetMarkOut => {
+            let si = s.session.seq_idx()
+            if s.session.project.sequences.len() > 0 {
+                let t = s.session.playhead()
+                s.session.project.sequences[si].mark_out = .Some(t)
+                let tc = film_time.format_timecode(t, s.session.settings().fps, s.session.settings().drop_frame)
+                s.notice = "Mark Out set at $tc"
+                s.notice_color = .Accent
+            }
+        }
+        .SplitAtPlayhead => {
+            let t = s.session.playhead()
+            s.session.begin_edit("Razor Split")
+            let created = s.session.project.razor_all(t) ?? []
+            if created.len() > 0 {
+                s.session.selected_clip_id = .Some(created[0])
+                s.notice = "Split ${created.len()} clip(s) at playhead"
+                s.notice_color = .Success
+                s.refresh_preview()
+            } else {
+                let _ = s.session.undo()
+                s.notice = "Move playhead inside a clip to split"
+                s.notice_color = .Warning
+            }
+        }
+        .RippleDeleteSelected => {
+            if s.active_clip() is .Some(c) {
+                s.session.begin_edit("Ripple Delete ${c.name}")
+                let ok = s.session.project.remove_clip(c.id, true) ?? false
+                if ok {
+                    s.session.selected_clip_id = .None
+                    s.notice = "Ripple deleted ${c.name}"
+                    s.notice_color = .Warning
+                    s.refresh_preview()
+                }
+            }
+        }
+        .AddMarker => {
+            let t = s.session.playhead()
+            let count = if s.session.project.sequences.len() > 0 { s.session.project.sequences[s.session.seq_idx()].markers.len() + 1 } else { 1 }
+            s.session.begin_edit("Add Marker")
+            let _ = s.session.project.add_marker(t, "Marker $count", "", "amber") ?? 0
+            let tc = film_time.format_timecode(t, s.session.settings().fps, s.session.settings().drop_frame)
+            s.notice = "Added Marker $count at $tc"
+            s.notice_color = .Success
+        }
+        .AddGenerator { kind } => {
+            s.session.begin_edit("Add ${kind.label()}")
+            let idx = s.session.project.media.len() + 1
+            let name = match kind {
+                .ColorBars => "SMPTE Bars $idx"
+                .Title => "Title Card $idx"
+                .AudioTone => "Synth Bed $idx"
+                _ => "Horizon $idx"
+            }
+            let item = film_project.MediaItem {
+                id: 0, name: name.clone(), kind, bin: "Generators", reel: "GEN0$idx"
+                duration_ticks: film_time.TICKS_PER_SECOND * 3, fps: s.session.settings().fps
+                title_text: "SCENE $idx", subtitle_text: "BLOOD FILM"
+                primary_color: film_project.ColorU8 { r: 22, g: 30, b: 56, a: 230 }
+                secondary_color: film_project.ColorU8 { r: 92, g: 196, b: 244, a: 255 }
+                tone_hz: 329.63
+            }
+            let mid = s.session.project.add_media(move item)
+            let track = if kind.is_audio() { "A1" } else if kind == .Title { "V2" } else { "V1" }
+            let start = s.session.playhead()
+            let cid = s.session.project.add_clip(track, mid, start, film_time.TICKS_PER_SECOND * 3, 0, if kind.is_audio() { "green" } else { "violet" }) ?? 0
+            if cid > 0 { s.session.selected_clip_id = .Some(cid) }
+            s.notice = "Added $name to $track"
+            s.notice_color = .Success
+            s.refresh_preview()
+        }
+        .PlaceMedia { media_id } => {
+            if s.session.project.find_media(media_id) is .Some(media) {
+                s.session.begin_edit("Place ${media.name}")
+                let track = if media.kind.is_audio() { "A1" } else if media.kind == .Title { "V2" } else { "V1" }
+                let start = s.session.playhead()
+                let dur = std.num.min(media.duration_ticks, film_time.TICKS_PER_SECOND * 3)
+                let cid = s.session.project.add_clip(track, media_id, start, dur, 0, if media.kind.is_audio() { "green" } else { "cyan" }) ?? 0
+                if cid > 0 {
+                    s.session.selected_clip_id = .Some(cid)
+                    s.notice = "Placed ${media.name} on $track"
+                    s.notice_color = .Success
+                    s.refresh_preview()
+                }
+            }
+        }
+        .SelectClip { clip_id } => {
+            s.session.selected_clip_id = .Some(clip_id)
+            if s.session.project.find_clip(clip_id) is .Some(c) {
+                let si = s.session.seq_idx()
+                let mid = c.start_tick + c.duration_ticks / 2
+                s.session.project.sequences[si].playhead_tick = mid
+                s.refresh_preview()
+            }
+        }
+        .ToggleVideoTrackVisible { index } => {
+            let si = s.session.seq_idx()
+            if s.session.project.sequences.len() > 0 && index < s.session.project.sequences[si].video_tracks.len() {
+                let cur = s.session.project.sequences[si].video_tracks[index].visible
+                s.session.project.sequences[si].video_tracks[index].visible = !cur
+                s.refresh_preview()
+            }
+        }
+        .ToggleAudioTrackMute { index } => {
+            let si = s.session.seq_idx()
+            if s.session.project.sequences.len() > 0 && index < s.session.project.sequences[si].audio_tracks.len() {
+                let cur = s.session.project.sequences[si].audio_tracks[index].muted
+                s.session.project.sequences[si].audio_tracks[index].muted = !cur
+                s.refresh_preview()
+            }
+        }
+        .ToggleAudioTrackSolo { index } => {
+            let si = s.session.seq_idx()
+            if s.session.project.sequences.len() > 0 && index < s.session.project.sequences[si].audio_tracks.len() {
+                let cur = s.session.project.sequences[si].audio_tracks[index].solo
+                s.session.project.sequences[si].audio_tracks[index].solo = !cur
+                s.refresh_preview()
+            }
+        }
+        .SetAudioTrackVolume { index, db } => {
+            let si = s.session.seq_idx()
+            if s.session.project.sequences.len() > 0 && index < s.session.project.sequences[si].audio_tracks.len() {
+                s.session.project.sequences[si].audio_tracks[index].volume_db = db.to_f64()
+                s.refresh_preview()
+            }
+        }
+        .SetAudioTrackPan { index, pan } => {
+            let si = s.session.seq_idx()
+            if s.session.project.sequences.len() > 0 && index < s.session.project.sequences[si].audio_tracks.len() {
+                s.session.project.sequences[si].audio_tracks[index].pan = pan.to_f64()
+                s.refresh_preview()
+            }
+        }
+        .SetClipOpacity { value } => {
+            if s.active_clip() is .Some(c) {
+                c.transform.opacity = std.num.clamp(value.to_f64(), 0.0, 1.0)
+                c.transform.opacity_keys = film_time.KeyTrack.new()
+                let _ = s.session.project.update_clip(move c) ?? false
+                s.refresh_preview()
+            }
+        }
+        .SetClipScale { value } => {
+            if s.active_clip() is .Some(c) {
+                c.transform.scale = std.num.clamp(value.to_f64(), 0.25, 2.5)
+                let _ = s.session.project.update_clip(move c) ?? false
+                s.refresh_preview()
+            }
+        }
+        .SetClipTransition { kind } => {
+            if s.active_clip() is .Some(c) {
+                s.session.begin_edit("Transition ${kind.label()}")
+                let dur = if kind == .None { 0 } else { s.session.settings().fps.tick_of(16) }
+                c.transition_in = film_project.ClipTransition { kind, duration_ticks: dur }
+                let _ = s.session.project.update_clip(move c) ?? false
+                s.notice = "Transition set to ${kind.label()}"
+                s.notice_color = .Accent
+                s.refresh_preview()
+            }
+        }
+        .ToggleGradeEnabled => {
+            if s.active_clip() is .Some(c) {
+                c.grade.enabled = !c.grade.enabled
+                let _ = s.session.project.update_clip(move c) ?? false
+                s.refresh_preview()
+            }
+        }
+        .ApplyPreset { preset } => {
+            if s.active_clip() is .Some(c) {
+                s.session.begin_edit("Look ${preset.label()}")
+                c.grade = film_project.ColorGrade.from_preset(preset)
+                let _ = s.session.project.update_clip(move c) ?? false
+                s.notice = "Applied look: ${preset.label()}"
+                s.notice_color = .Accent
+                s.refresh_preview()
+            }
+        }
+        .SetExposure { value } => {
+            if s.active_clip() is .Some(c) {
+                c.grade.enabled = true
+                c.grade.exposure = value.to_f64()
+                let _ = s.session.project.update_clip(move c) ?? false
+                s.refresh_preview()
+            }
+        }
+        .SetContrast { value } => {
+            if s.active_clip() is .Some(c) {
+                c.grade.enabled = true
+                c.grade.contrast = value.to_f64()
+                let _ = s.session.project.update_clip(move c) ?? false
+                s.refresh_preview()
+            }
+        }
+        .SetSaturation { value } => {
+            if s.active_clip() is .Some(c) {
+                c.grade.enabled = true
+                c.grade.saturation = value.to_f64()
+                let _ = s.session.project.update_clip(move c) ?? false
+                s.refresh_preview()
+            }
+        }
+        .SetTemperature { value } => {
+            if s.active_clip() is .Some(c) {
+                c.grade.enabled = true
+                c.grade.temperature = value.to_f64()
+                let _ = s.session.project.update_clip(move c) ?? false
+                s.refresh_preview()
+            }
+        }
+        .SetLift { value } => {
+            if s.active_clip() is .Some(c) {
+                let v = value.to_f64()
+                c.grade.enabled = true
+                c.grade.lift_r = v
+                c.grade.lift_g = v
+                c.grade.lift_b = v
+                let _ = s.session.project.update_clip(move c) ?? false
+                s.refresh_preview()
+            }
+        }
+        .SetGamma { value } => {
+            if s.active_clip() is .Some(c) {
+                let v = value.to_f64()
+                c.grade.enabled = true
+                c.grade.gamma_r = v
+                c.grade.gamma_g = v
+                c.grade.gamma_b = v
+                let _ = s.session.project.update_clip(move c) ?? false
+                s.refresh_preview()
+            }
+        }
+        .SetGain { value } => {
+            if s.active_clip() is .Some(c) {
+                let v = value.to_f64()
+                c.grade.enabled = true
+                c.grade.gain_r = v
+                c.grade.gain_g = v
+                c.grade.gain_b = v
+                let _ = s.session.project.update_clip(move c) ?? false
+                s.refresh_preview()
+            }
+        }
+        .ResetGrade => {
+            if s.active_clip() is .Some(c) {
+                s.session.begin_edit("Reset Color Grade")
+                c.grade = film_project.ColorGrade.neutral()
+                let _ = s.session.project.update_clip(move c) ?? false
+                s.notice = "Color grade reset"
+                s.notice_color = .Default
+                s.refresh_preview()
+            }
+        }
+        .SelectExportFormat { format } => {
+            s.export_format = format
+            s.export_path = match format {
+                0 => "target/export_frame.png"
+                1 => "target/export_frame.jpg"
+                2 => "target/export_frame.ffv1"
+                3 => "target/export_mix.wav"
+                4 => "target/export_cut.edl"
+                5 => "target/export_cut.fcpxml"
+                6 => "target/export_cut.otio"
+                _ => "target/export_project.bfilm"
+            }
+        }
+        .SetExportPath { text } => s.export_path = text.clone()
+        .TriggerExport => {
+            s.pending_export = true
+            s.notice = "Export queued -> ${s.export_path}"
+            s.notice_color = .Accent
+        }
+        .DismissNotice => s.notice = ""
+    }
+}
+
+/// Perform a queued disk export from the live window loop.
+pub fn run_pending_export(mut s: Model) -> bool needs { std.sys.Fs } {
+    if !s.pending_export { return false }
+    s.pending_export = false
+    let path = s.export_path.trim()
+    if path.is_empty() {
+        s.notice = "Export path cannot be empty"
+        s.notice_color = .Danger
+        return true
+    }
+    let res = try {
+        match s.export_format {
+            0 | 1 | 2 => s.session.execute("export.frame", "{\"path\":${std.json.encode(path)}}")?
+            3 => s.session.execute("export.audio", "{\"path\":${std.json.encode(path)}}")?
+            4 => s.session.execute("export.edl", "{\"path\":${std.json.encode(path)}}")?
+            5 => s.session.execute("export.fcpxml", "{\"path\":${std.json.encode(path)}}")?
+            6 => s.session.execute("export.otio", "{\"path\":${std.json.encode(path)}}")?
+            _ => s.session.execute("project.save", "{\"path\":${std.json.encode(path)}}")?
+        }
+    }
+    match res {
+        .Ok(_) => {
+            s.notice = "Exported successfully -> $path"
+            s.notice_color = .Success
+        }
+        .Err(film_engine.EngineError { detail }) => {
+            s.notice = "Export failed: $detail"
+            s.notice_color = .Danger
+        }
+    }
+    true
+}

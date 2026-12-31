@@ -1,0 +1,78 @@
+/// Hostless PoraUI harness tests for Blood Film main workflows (checking model AND speak()).
+namespace hfilm
+
+fn open_scene(name: str, dark: bool = true) -> poraui.scene.Harness<Model, Msg> {
+    let h = poraui.scene.Harness.open<Model, Msg>(scene(name, dark), 1280.0, 820.0, dark)
+    h.redraw()
+    move h
+}
+
+test "transport stepping, mark in/out, and razor split update model and screen text" {
+    let h = open_scene("timeline", true)
+    assert h.speak("page/shell/workspace/monitor_pane/mon_head/tc_readout").contains("00:00:03:00")
+
+    // Step forward 1 frame -> 00:00:03:01.
+    assert h.click("page/shell/workspace/monitor_pane/transport/next_f")
+    h.redraw()
+    assert h.model.session.playhead() == film_time.FPS_24.tick_of(73)
+    assert h.speak("page/shell/workspace/monitor_pane/mon_head/tc_readout").contains("00:00:03:01")
+
+    // Split at playhead divides clips on V1 and V2, and Undo restores original count.
+    let before = h.model.session.project.sequences[0].clip_count()
+    assert h.click("page/shell/workspace/monitor_pane/transport/split")
+    h.redraw()
+    assert h.model.session.project.sequences[0].clip_count() > before
+    assert h.speak("page/shell/notice/content/title").contains("Split")
+
+    assert h.click("page/shell/header/undo")
+    h.redraw()
+    assert h.model.session.project.sequences[0].clip_count() == before
+}
+
+test "adding generator clip from media bin populates empty timeline" {
+    let h = open_scene("empty", true)
+    assert h.model.session.project.media.len() == 0
+    assert h.speak("page/shell/workspace/media_bin/bin_list/bin_empty").contains("No media")
+
+    assert h.click("page/shell/workspace/media_bin/gen_bar/add_bars")
+    h.redraw()
+    assert h.model.session.project.media.len() == 1
+    assert h.model.session.project.sequences[0].clip_count() == 1
+    assert h.speak("page/shell/workspace/media_bin/bin_head/bin_count").contains("1")
+}
+
+test "color workspace applies look presets and updates preview pixels" {
+    let h = open_scene("color_grade", true)
+    assert h.model.session.workspace == .Color
+    assert h.speak("page/shell/workspace/inspector/insp_title").contains("Color Grading")
+
+    let px_before = h.model.preview.pixel_at(80, 45)
+    assert h.click("page/shell/workspace/inspector/insp_body/looks_row1/look_noir")
+    h.redraw()
+    assert h.model.active_clip() is .Some(c) && c.grade.preset == .NoirMono
+    let px_after = h.model.preview.pixel_at(80, 45)
+    assert px_before != px_after
+    assert h.speak("page/shell/notice/content/title").contains("Noir")
+}
+
+test "theme toggle switches between dark and light themes cleanly" {
+    let h = open_scene("timeline", true)
+    assert h.model.dark
+    assert h.speak("page/shell/header/theme_btn/action").contains("Light")
+
+    assert h.click("page/shell/header/theme_btn")
+    h.redraw()
+    assert !h.model.dark
+    assert h.speak("page/shell/header/theme_btn/action").contains("Dark")
+}
+
+test "audio workspace mute toggle updates track state and meters" {
+    let h = open_scene("audio_mix", true)
+    assert h.model.session.workspace == .Audio
+    assert h.speak("page/shell/workspace/inspector/insp_title").contains("Audio Mixer")
+    assert h.model.meters.peak_l > 0.01
+
+    assert h.click("page/shell/workspace/inspector/insp_body/atrack_0/at_head/mute")
+    h.redraw()
+    assert h.model.session.project.sequences[0].audio_tracks[0].muted
+}

@@ -1,0 +1,385 @@
+/// Core NLE data model: MediaItem, ColorGrade, Transform, AudioParams, Clip, Track, Sequence, Project.
+namespace film_project
+
+/// Error returned by project editing and validation operations.
+pub struct ProjectError {
+    pub detail: str
+}
+
+/// Kind of media asset in the project bin.
+@derive(Copy, Eq, std.Json)
+pub enum MediaKind {
+    ColorBars
+    Gradient
+    Solid
+    Checker
+    Title
+    ImageFile
+    AudioTone
+    AudioWav
+}
+
+pub fn MediaKind.label(k: MediaKind) -> str {
+    match k {
+        .ColorBars => "Color Bars"
+        .Gradient => "Gradient"
+        .Solid => "Color Matte"
+        .Checker => "Alpha Checker"
+        .Title => "Title Card"
+        .ImageFile => "Still Image"
+        .AudioTone => "Audio Tone"
+        .AudioWav => "WAV Audio"
+    }
+}
+
+pub fn MediaKind.is_audio(k: MediaKind) -> bool {
+    k == .AudioTone || k == .AudioWav
+}
+
+/// RGBA color encoded as 0..255 bytes for project serialization.
+@derive(Copy, Eq, std.Json)
+pub struct ColorU8 {
+    pub r: u8 = 255
+    pub g: u8 = 255
+    pub b: u8 = 255
+    pub a: u8 = 255
+}
+
+/// Default 5-second media duration in ticks (`5 * 254_016_000_000`).
+pub const DEFAULT_MEDIA_TICKS: i64 = 1_270_080_000_000
+/// Default 2-second clip duration in ticks (`2 * 254_016_000_000`).
+pub const DEFAULT_CLIP_TICKS: i64 = 508_032_000_000
+
+/// Media asset in the project's Media Bin.
+@derive(std.Json)
+pub struct MediaItem {
+    pub id: u64
+    pub name: str
+    pub kind: MediaKind
+    pub bin: str = "Master"
+    pub path: str = ""
+    pub reel: str = "AX"
+    pub width: u32 = 1280
+    pub height: u32 = 720
+    pub duration_ticks: i64 = DEFAULT_MEDIA_TICKS
+    pub fps: film_time.FrameRate = film_time.FPS_24
+    pub sample_rate: u32 = 48000
+    pub channels: u16 = 2
+    pub primary_color: ColorU8 = ColorU8 { r: 44, g: 112, b: 224, a: 255 }
+    pub secondary_color: ColorU8 = ColorU8 { r: 235, g: 118, b: 58, a: 255 }
+    pub title_text: str = ""
+    pub subtitle_text: str = ""
+    pub tone_hz: f64 = 440.0
+}
+
+/// Supported video and audio transition kinds.
+@derive(Copy, Eq, std.Json)
+pub enum TransitionKind {
+    None
+    CrossDissolve
+    DipToBlack
+    DipToWhite
+    WipeLeft
+    WipeRight
+    WipeUp
+    WipeDown
+    FadeIn
+    FadeOut
+}
+
+pub fn TransitionKind.label(k: TransitionKind) -> str {
+    match k {
+        .None => "Cut"
+        .CrossDissolve => "Cross Dissolve"
+        .DipToBlack => "Dip to Black"
+        .DipToWhite => "Dip to White"
+        .WipeLeft => "Wipe Left"
+        .WipeRight => "Wipe Right"
+        .WipeUp => "Wipe Up"
+        .WipeDown => "Wipe Down"
+        .FadeIn => "Fade In"
+        .FadeOut => "Fade Out"
+    }
+}
+
+pub fn TransitionKind.parse(name: str) -> TransitionKind fails { ProjectError } {
+    match name.trim() {
+        "none" | "cut" | "Cut" | "None" => .None
+        "dissolve" | "cross_dissolve" | "CrossDissolve" | "Cross Dissolve" => .CrossDissolve
+        "dip_black" | "dip_to_black" | "DipToBlack" | "Dip to Black" => .DipToBlack
+        "dip_white" | "dip_to_white" | "DipToWhite" | "Dip to White" => .DipToWhite
+        "wipe_left" | "WipeLeft" | "Wipe Left" => .WipeLeft
+        "wipe_right" | "WipeRight" | "Wipe Right" => .WipeRight
+        "wipe_up" | "WipeUp" | "Wipe Up" => .WipeUp
+        "wipe_down" | "WipeDown" | "Wipe Down" => .WipeDown
+        "fade_in" | "FadeIn" | "Fade In" => .FadeIn
+        "fade_out" | "FadeOut" | "Fade Out" => .FadeOut
+        other => fail ProjectError { detail: "unknown transition kind: $other" }
+    }
+}
+
+/// A transition attached to a clip boundary.
+@derive(Copy, Eq, std.Json)
+pub struct ClipTransition {
+    pub kind: TransitionKind = .None
+    pub duration_ticks: i64 = 0
+}
+
+/// Built-in creative color look presets (computed in linear light, no external files required).
+@derive(Copy, Eq, std.Json)
+pub enum ColorPreset {
+    None
+    CinemaWarm
+    NoirMono
+    TealOrange
+    VintageFade
+    VividPop
+}
+
+pub fn ColorPreset.label(p: ColorPreset) -> str {
+    match p {
+        .None => "Natural"
+        .CinemaWarm => "Cinema Warm"
+        .NoirMono => "Noir Mono"
+        .TealOrange => "Teal & Orange"
+        .VintageFade => "Vintage Fade"
+        .VividPop => "Vivid Pop"
+    }
+}
+
+pub fn ColorPreset.parse(name: str) -> ColorPreset fails { ProjectError } {
+    match name.trim() {
+        "none" | "natural" | "Natural" | "None" => .None
+        "cinema_warm" | "CinemaWarm" | "warm" => .CinemaWarm
+        "noir" | "noir_mono" | "NoirMono" | "bw" => .NoirMono
+        "teal_orange" | "TealOrange" => .TealOrange
+        "vintage" | "vintage_fade" | "VintageFade" => .VintageFade
+        "vivid" | "vivid_pop" | "VividPop" => .VividPop
+        other => fail ProjectError { detail: "unknown color preset: $other" }
+    }
+}
+
+/// Control knot on an RGB master tone curve (`x` and `y` in `[0, 1]`).
+@derive(Copy, std.Json)
+pub struct CurveKnot {
+    pub x: f64 = 0.0
+    pub y: f64 = 0.0
+}
+
+/// Complete per-clip color grading node evaluated in linear Rec.709/sRGB light via Blood `color`.
+@derive(std.Json)
+pub struct ColorGrade {
+    pub enabled: bool = true
+    pub preset: ColorPreset = .None
+    /// Exposure adjustment in stops (`-4.0..+4.0`, neutral `0.0`).
+    pub exposure: f64 = 0.0
+    /// Contrast multiplier around 18% middle gray (`0.2..2.0`, neutral `1.0`).
+    pub contrast: f64 = 1.0
+    /// Color temperature in Kelvin (`2000..12000`, neutral `6500`).
+    pub temperature: f64 = 6500.0
+    /// Green/magenta tint (`-1.0..+1.0`, neutral `0.0`).
+    pub tint: f64 = 0.0
+    /// Perceptual saturation multiplier (`0.0..2.0`, neutral `1.0`).
+    pub saturation: f64 = 1.0
+    /// Vibrance boost (`-1.0..+1.0`, neutral `0.0`).
+    pub vibrance: f64 = 0.0
+    /// Lift / Gamma / Gain wheels (shadows, midtones, highlights).
+    pub lift_r: f64 = 0.0
+    pub lift_g: f64 = 0.0
+    pub lift_b: f64 = 0.0
+    pub gamma_r: f64 = 1.0
+    pub gamma_g: f64 = 1.0
+    pub gamma_b: f64 = 1.0
+    pub gain_r: f64 = 1.0
+    pub gain_g: f64 = 1.0
+    pub gain_b: f64 = 1.0
+    /// Optional monotone-cubic master tone curve knots.
+    pub curve: Vec<CurveKnot> = []
+    /// Optional embedded `.cube` 3D LUT text parsed with `color.CubeLut.parse`.
+    pub lut_cube: str = ""
+    /// Blend intensity for `lut_cube` (`0.0..1.0`).
+    pub lut_intensity: f64 = 1.0
+}
+
+pub fn ColorGrade.neutral() -> ColorGrade { ColorGrade {} }
+
+/// Apply a creative preset's starting grade values.
+pub fn ColorGrade.from_preset(preset: ColorPreset) -> ColorGrade {
+    match preset {
+        .None => ColorGrade {}
+        .CinemaWarm => ColorGrade {
+            preset: .CinemaWarm, exposure: 0.15, contrast: 1.12, temperature: 5600.0, tint: 0.05
+            saturation: 1.08, lift_r: 0.02, lift_b: -0.02, gain_r: 1.08, gain_g: 1.02, gain_b: 0.92
+        }
+        .NoirMono => ColorGrade {
+            preset: .NoirMono, exposure: -0.1, contrast: 1.32, saturation: 0.0
+            lift_r: -0.03, lift_g: -0.03, lift_b: -0.03, gain_r: 1.12, gain_g: 1.12, gain_b: 1.12
+        }
+        .TealOrange => ColorGrade {
+            preset: .TealOrange, exposure: 0.05, contrast: 1.18, temperature: 6200.0, saturation: 1.15
+            lift_r: -0.04, lift_g: 0.02, lift_b: 0.06, gain_r: 1.14, gain_g: 1.01, gain_b: 0.88
+        }
+        .VintageFade => ColorGrade {
+            preset: .VintageFade, exposure: 0.1, contrast: 0.88, temperature: 5900.0, saturation: 0.78
+            lift_r: 0.06, lift_g: 0.05, lift_b: 0.04, gamma_r: 1.04, gamma_g: 1.0, gamma_b: 0.94
+        }
+        .VividPop => ColorGrade {
+            preset: .VividPop, exposure: 0.2, contrast: 1.22, saturation: 1.35, vibrance: 0.25
+        }
+    }
+}
+
+/// True when the grade differs from identity.
+pub fn ColorGrade.is_active(g: ColorGrade) -> bool {
+    if !g.enabled { return false }
+    g.preset != .None
+        || std.f64.abs(g.exposure) > 0.0001
+        || std.f64.abs(g.contrast - 1.0) > 0.0001
+        || std.f64.abs(g.temperature - 6500.0) > 1.0
+        || std.f64.abs(g.tint) > 0.0001
+        || std.f64.abs(g.saturation - 1.0) > 0.0001
+        || std.f64.abs(g.vibrance) > 0.0001
+        || std.f64.abs(g.lift_r) > 0.0001 || std.f64.abs(g.lift_g) > 0.0001 || std.f64.abs(g.lift_b) > 0.0001
+        || std.f64.abs(g.gamma_r - 1.0) > 0.0001 || std.f64.abs(g.gamma_g - 1.0) > 0.0001 || std.f64.abs(g.gamma_b - 1.0) > 0.0001
+        || std.f64.abs(g.gain_r - 1.0) > 0.0001 || std.f64.abs(g.gain_g - 1.0) > 0.0001 || std.f64.abs(g.gain_b - 1.0) > 0.0001
+        || g.curve.len() >= 2
+        || !g.lut_cube.is_empty()
+}
+
+/// Spatial transform and opacity with optional keyframe tracks (ticks relative to clip start).
+@derive(std.Json)
+pub struct Transform {
+    /// Horizontal offset normalized to frame width (`-1.0..+1.0`, `0.0` centered).
+    pub pos_x: f64 = 0.0
+    /// Vertical offset normalized to frame height (`-1.0..+1.0`, `0.0` centered).
+    pub pos_y: f64 = 0.0
+    /// Uniform/horizontal scale (`1.0` = 100%).
+    pub scale: f64 = 1.0
+    /// Opacity (`0.0..1.0`).
+    pub opacity: f64 = 1.0
+    pub opacity_keys: film_time.KeyTrack = film_time.KeyTrack {}
+    pub scale_keys: film_time.KeyTrack = film_time.KeyTrack {}
+    pub pos_x_keys: film_time.KeyTrack = film_time.KeyTrack {}
+    pub pos_y_keys: film_time.KeyTrack = film_time.KeyTrack {}
+}
+
+pub fn Transform.opacity_at(tr: Transform, local_tick: i64) -> f64 {
+    std.num.clamp(tr.opacity_keys.evaluate(local_tick, tr.opacity), 0.0, 1.0)
+}
+
+pub fn Transform.scale_at(tr: Transform, local_tick: i64) -> f64 {
+    std.num.clamp(tr.scale_keys.evaluate(local_tick, tr.scale), 0.05, 8.0)
+}
+
+pub fn Transform.pos_x_at(tr: Transform, local_tick: i64) -> f64 {
+    tr.pos_x_keys.evaluate(local_tick, tr.pos_x)
+}
+
+pub fn Transform.pos_y_at(tr: Transform, local_tick: i64) -> f64 {
+    tr.pos_y_keys.evaluate(local_tick, tr.pos_y)
+}
+
+/// Per-clip audio gain, pan, and volume keyframes.
+@derive(std.Json)
+pub struct AudioParams {
+    pub volume_db: f64 = 0.0
+    pub pan: f64 = 0.0
+    pub muted: bool = false
+    pub volume_keys: film_time.KeyTrack = film_time.KeyTrack {}
+}
+
+pub fn AudioParams.volume_db_at(a: AudioParams, local_tick: i64) -> f64 {
+    std.num.clamp(a.volume_keys.evaluate(local_tick, a.volume_db), -60.0, 18.0)
+}
+
+/// A placed clip instance on a video or audio track.
+@derive(std.Json)
+pub struct Clip {
+    pub id: u64
+    pub media_id: u64
+    pub name: str
+    pub start_tick: i64 = 0
+    pub source_in_tick: i64 = 0
+    pub duration_ticks: i64 = DEFAULT_CLIP_TICKS
+    pub speed: f64 = 1.0
+    pub enabled: bool = true
+    pub label_color: str = "blue"
+    pub transform: Transform = Transform {}
+    pub grade: ColorGrade = ColorGrade {}
+    pub audio: AudioParams = AudioParams {}
+    pub transition_in: ClipTransition = ClipTransition {}
+    pub transition_out: ClipTransition = ClipTransition {}
+}
+
+pub fn Clip.end_tick(c: Clip) -> i64 { c.start_tick + c.duration_ticks }
+
+pub fn Clip.range(c: Clip) -> film_time.TimeRange { film_time.TimeRange.new(c.start_tick, c.duration_ticks) }
+
+/// Video or audio track kind.
+@derive(Copy, Eq, std.Json)
+pub enum TrackKind {
+    Video
+    Audio
+}
+
+/// A single timeline track containing sorted, non-overlapping clips.
+@derive(std.Json)
+pub struct Track {
+    pub id: u64
+    pub name: str
+    pub kind: TrackKind
+    pub visible: bool = true
+    pub muted: bool = false
+    pub solo: bool = false
+    pub locked: bool = false
+    pub volume_db: f64 = 0.0
+    pub pan: f64 = 0.0
+    pub clips: Vec<Clip> = []
+}
+
+/// Timeline marker with optional duration and label color.
+@derive(std.Json)
+pub struct Marker {
+    pub id: u64
+    pub tick: i64 = 0
+    pub duration_ticks: i64 = 0
+    pub name: str
+    pub comment: str = ""
+    pub color: str = "green"
+}
+
+/// Format and audio configuration for a sequence.
+@derive(Copy, Eq, std.Json)
+pub struct SequenceSettings {
+    pub width: u32 = 1280
+    pub height: u32 = 720
+    pub fps: film_time.FrameRate = film_time.FPS_24
+    pub drop_frame: bool = false
+    pub sample_rate: u32 = 48000
+    pub channels: u16 = 2
+}
+
+/// An editable multi-track timeline sequence.
+@derive(std.Json)
+pub struct Sequence {
+    pub id: u64
+    pub name: str
+    pub settings: SequenceSettings = SequenceSettings {}
+    pub playhead_tick: i64 = 0
+    pub mark_in: Option<i64> = .None
+    pub mark_out: Option<i64> = .None
+    pub video_tracks: Vec<Track> = []
+    pub audio_tracks: Vec<Track> = []
+    pub markers: Vec<Marker> = []
+}
+
+/// Root Blood Film project document.
+@derive(std.Json)
+pub struct Project {
+    pub schema_version: u32 = 1
+    pub name: str = "Untitled Film"
+    pub next_id: u64 = 1
+    pub media: Vec<MediaItem> = []
+    pub sequences: Vec<Sequence> = []
+    pub active_sequence: u64 = 0
+}

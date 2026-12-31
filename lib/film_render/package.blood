@@ -1,0 +1,14 @@
+/// CPU frame compositor, procedural video/title generators, linear-light color grading
+/// pipeline (`color`), transitions, scopes, stereo audio track mixer (`audio`), and
+/// PNG/JPEG/BMP/FFV1/WAV encoders.
+Package {
+    name: "film_render"
+    deps: [
+        Dep { name: "film_time", source: .Path { path: "../film_time" } }
+        Dep { name: "film_project", source: .Path { path: "../film_project" } }
+        Dep { name: "color", source: .Blood }
+        Dep { name: "image", source: .Blood }
+        Dep { name: "audio", source: .Blood }
+        Dep { name: "ffv1", source: .Blood }
+    ]
+}

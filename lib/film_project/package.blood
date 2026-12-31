@@ -1,0 +1,9 @@
+/// Non-linear video editor document model: projects, media bins, sequences, tracks, clips,
+/// transitions, keyframes, color grading nodes, markers, edit algebra, and undo/redo history.
+Package {
+    name: "film_project"
+    deps: [
+        Dep { name: "film_time", source: .Path { path: "../film_time" } }
+        Dep { name: "color", source: .Blood }
+    ]
+}

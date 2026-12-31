@@ -1,0 +1,190 @@
+/// CMX 3600 EDL export and import with SMPTE timecodes, dissolves, wipes, clip names, and markers.
+namespace film_io
+
+priv fn pad3(n: u64) -> str {
+    if n < 10 { "00$n" } else if n < 100 { "0$n" } else { "$n" }
+}
+
+priv fn pad_right(s: str, width: u64) -> str {
+    let out = s.clone()
+    while out.len() < width { out.push(" ") }
+    move out
+}
+
+priv fn sanitize_reel(name: str) -> str {
+    let out = ""
+    for i in 0..name.len() {
+        let b = name.byte(i)
+        let ok = (b >= 65 && b <= 90) || (b >= 97 && b <= 122) || (b >= 48 && b <= 57) || b == 95
+        if ok {
+            let u: u8 = if b >= 97 && b <= 122 { b - 32 } else { b }
+            std.text.push_scalar(mut out, u.to_u32())
+        }
+        if out.len() >= 8 { break }
+    }
+    if out.is_empty() { "AX" } else { move out }
+}
+
+/// Export the primary video track (V1) and markers of a sequence as a CMX 3600 EDL string.
+pub fn export_edl(project: film_project.Project, seq_idx: u64) -> str fails { IoError } {
+    if project.sequences.len() == 0 { fail IoError { detail: "project has no sequences" } }
+    let si = if seq_idx < project.sequences.len() { seq_idx } else { 0 }
+    let seq = project.sequences[si].clone()
+    let fps = seq.settings.fps
+    let df = seq.settings.drop_frame && fps.supports_drop_frame()
+
+    let out = ""
+    out.push("TITLE: ${seq.name}\n")
+    out.push("FCM: ${if df { "DROP FRAME" } else { "NON-DROP FRAME" }}\n\n")
+
+    let ev_num: u64 = 1
+    if seq.video_tracks.len() > 0 {
+        let v1 = seq.video_tracks[0].clone()
+        for clip in v1.clips {
+            let reel = match project.find_media(clip.media_id) {
+                .Some(m) => sanitize_reel(if m.reel.is_empty() { m.name } else { m.reel })
+                .None => "AX"
+            }
+            let src_in = film_time.format_timecode(clip.source_in_tick, fps, df)
+            let src_out = film_time.format_timecode(clip.source_in_tick + clip.duration_ticks, fps, df)
+            let rec_in = film_time.format_timecode(clip.start_tick, fps, df)
+            let rec_out = film_time.format_timecode(clip.end_tick(), fps, df)
+
+            let trans_col = match clip.transition_in.kind {
+                .CrossDissolve | .FadeIn => "D    ${pad3(std.num.max(1i64, fps.frame_round(clip.transition_in.duration_ticks)).to_u64())}"
+                .WipeLeft => "W001 ${pad3(std.num.max(1i64, fps.frame_round(clip.transition_in.duration_ticks)).to_u64())}"
+                .WipeRight => "W002 ${pad3(std.num.max(1i64, fps.frame_round(clip.transition_in.duration_ticks)).to_u64())}"
+                _ => "C        "
+            }
+            out.push("${pad3(ev_num)}  ${pad_right(reel, 8)} V     ${pad_right(trans_col, 9)} $src_in $src_out $rec_in $rec_out\n")
+            out.push("* FROM CLIP NAME: ${clip.name}\n")
+            if clip.transition_in.kind != .None {
+                out.push("* EFFECT NAME: ${clip.transition_in.kind.label()}\n")
+            }
+            out.push("\n")
+            ev_num += 1
+        }
+    }
+    for mk in seq.markers {
+        let tc = film_time.format_timecode(mk.tick, fps, df)
+        out.push("* LOC: $tc ${std.text.ascii_upper_str(mk.color)} ${mk.name}\n")
+    }
+    move out
+}
+
+/// Import a CMX 3600 EDL string into a fresh `Project` at `fps`.
+pub fn import_edl(edl_text: str, fps: film_time.FrameRate = film_time.FPS_24) -> film_project.Project fails { IoError } {
+    let title = "EDL Import"
+    let drop_frame = false
+    let lines = edl_text.lines()
+    for l in lines {
+        let t = l.trim()
+        if t.starts_with("TITLE:") {
+            title = t[6..t.len()].trim().clone()
+        } else if t.starts_with("FCM:") && t.contains("DROP FRAME") && !t.contains("NON-DROP") {
+            drop_frame = true
+        }
+    }
+    let settings = film_project.SequenceSettings { width: 1280, height: 720, fps, drop_frame, sample_rate: 48000, channels: 2 }
+    let project = film_project.Project.new(title, settings)
+    let last_clip_id: Option<u64> = .None
+    let events_imported: u64 = 0
+
+    for raw_line in lines {
+        let line = raw_line.trim()
+        if line.is_empty() { continue }
+        if line.starts_with("* FROM CLIP NAME:") {
+            let clip_name = line[17..line.len()].trim().clone()
+            if last_clip_id is .Some(cid) && !clip_name.is_empty() {
+                if project.find_clip(cid) is .Some(c) {
+                    c.name = clip_name.clone()
+                    let _ = project.update_clip(move c) ?? false
+                }
+            }
+            continue
+        }
+        if line.starts_with("* LOC:") {
+            let tokens = split_ws(line[6..line.len()])
+            if tokens.len() >= 2 {
+                let tick = film_time.parse_timecode(tokens[0], fps) ?? 0
+                let color = if tokens.len() >= 3 { std.text.ascii_lower_str(tokens[1]) } else { "green" }
+                let mname = if tokens.len() >= 3 { join_from(tokens, 2) } else { tokens[1].clone() }
+                let _ = project.add_marker(tick, mname, "", color) ?? 0
+            }
+            continue
+        }
+        if line.starts_with("*") || line.starts_with("TITLE:") || line.starts_with("FCM:") { continue }
+
+        // Event line: NUM REEL CHAN TRANS [DUR] SRC_IN SRC_OUT REC_IN REC_OUT
+        let parts = split_ws(line)
+        if parts.len() < 8 { continue }
+        let parsed_ev: Option<u64> = try std.num.parse_u64(parts[0])
+        if parsed_ev is .None { continue }
+        let reel = parts[1].clone()
+        let chan = parts[2].clone()
+        let trans_tok = parts[3].clone()
+        let tc_start: u64 = if trans_tok == "C" { 4 } else { 5 }
+        if parts.len() < tc_start + 4 { continue }
+
+        let src_in = film_time.parse_timecode(parts[tc_start], fps) catch {
+            film_time.TimeError { detail } => fail IoError { detail: "EDL source-in: $detail" }
+        }
+        let rec_in = film_time.parse_timecode(parts[tc_start + 2], fps) catch {
+            film_time.TimeError { detail } => fail IoError { detail: "EDL rec-in: $detail" }
+        }
+        let rec_out = film_time.parse_timecode(parts[tc_start + 3], fps) catch {
+            film_time.TimeError { detail } => fail IoError { detail: "EDL rec-out: $detail" }
+        }
+        if rec_out <= rec_in { continue }
+
+        let kind = if reel == "BL" { film_project.MediaKind.Solid } else { film_project.MediaKind.Gradient }
+        let media_id = project.add_media(film_project.MediaItem {
+            id: 0, name: reel.clone(), kind, reel: reel.clone(), duration_ticks: rec_out - rec_in, fps
+        })
+        let track_name = if chan.starts_with("A") && !chan.contains("V") { "A1" } else { "V1" }
+        let cid = project.add_clip(track_name, media_id, rec_in, rec_out - rec_in, src_in) catch {
+            film_project.ProjectError { detail } => fail IoError { detail }
+        }
+        if trans_tok == "D" || trans_tok.starts_with("W") {
+            let dur_f = std.num.parse_i64(parts[4]) ?? 12
+            let tkind = if trans_tok == "D" { film_project.TransitionKind.CrossDissolve } else { film_project.TransitionKind.WipeLeft }
+            if project.find_clip(cid) is .Some(c) {
+                c.transition_in = film_project.ClipTransition { kind: tkind, duration_ticks: fps.tick_of(dur_f) }
+                let _ = project.update_clip(move c) ?? false
+            }
+        }
+        last_clip_id = .Some(cid)
+        events_imported += 1
+    }
+    if events_imported == 0 {
+        fail IoError { detail: "no valid EDL events found" }
+    }
+    move project
+}
+
+priv fn split_ws(s: str) -> Vec<str> {
+    let out: Vec<str> = []
+    let cur = ""
+    for i in 0..s.len() {
+        let b = s.byte(i)
+        if b == 32 || b == 9 || b == 13 || b == 10 {
+            if !cur.is_empty() {
+                out.push(cur.clone())
+                cur = ""
+            }
+        } else {
+            std.text.push_scalar(mut cur, b.to_u32())
+        }
+    }
+    if !cur.is_empty() { out.push(cur) }
+    move out
+}
+
+priv fn join_from(parts: Vec<str>, from_idx: u64) -> str {
+    let out = ""
+    for i in from_idx..parts.len() {
+        if i > from_idx { out.push(" ") }
+        out.push(parts[i])
+    }
+    move out
+}

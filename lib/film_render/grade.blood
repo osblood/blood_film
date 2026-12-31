@@ -1,0 +1,179 @@
+/// Linear-light color grading pipeline powered by Blood's first-party `color` package.
+namespace film_render
+
+/// Compiled grading pipeline for fast per-pixel evaluation.
+priv struct CompiledGrade {
+    grade: film_project.ColorGrade
+    wb: color.ColorMatrix
+    has_wb: bool
+    lgg: color.LiftGammaGain
+    perceptual: color.Perceptual
+    has_perceptual: bool
+    curve: Option<color.Curve>
+    lut: Option<color.CubeLut>
+}
+
+priv fn compile_grade(g: film_project.ColorGrade) -> CompiledGrade {
+    let has_wb = std.f64.abs(g.temperature - 6500.0) > 1.0 || std.f64.abs(g.tint) > 0.0001
+    let wb = color.white_balance(g.temperature.to_f32(), g.tint.to_f32())
+    let lgg = color.LiftGammaGain {
+        lift: color.Rgb.new(g.lift_r.to_f32(), g.lift_g.to_f32(), g.lift_b.to_f32())
+        gamma: color.Rgb.new(
+            std.num.clamp(g.gamma_r, 0.1, 4.0).to_f32()
+            std.num.clamp(g.gamma_g, 0.1, 4.0).to_f32()
+            std.num.clamp(g.gamma_b, 0.1, 4.0).to_f32()
+        )
+        gain: color.Rgb.new(
+            std.num.clamp(g.gain_r, 0.0, 4.0).to_f32()
+            std.num.clamp(g.gain_g, 0.0, 4.0).to_f32()
+            std.num.clamp(g.gain_b, 0.0, 4.0).to_f32()
+        )
+    }
+    let has_perceptual = std.f64.abs(g.saturation - 1.0) > 0.0001 || std.f64.abs(g.vibrance) > 0.0001
+    let perceptual = color.Perceptual {
+        hue_deg: 0.0
+        saturation: std.num.clamp(g.saturation, 0.0, 3.0).to_f32()
+        lightness: 0.0
+        vibrance: std.num.clamp(g.vibrance, -1.0, 1.0).to_f32()
+    }
+    let curve: Option<color.Curve> = if g.curve.len() >= 2 {
+        let knots: Vec<color.Knot> = []
+        for k in g.curve { knots.push(color.Knot { x: k.x.to_f32(), y: k.y.to_f32() }) }
+        try color.Curve.new(knots.view_of())
+    } else { .None }
+    let lut: Option<color.CubeLut> = if !g.lut_cube.is_empty() {
+        try color.CubeLut.parse(g.lut_cube)
+    } else { .None }
+    CompiledGrade { grade: g.clone(), wb, has_wb, lgg, perceptual, has_perceptual, curve: move curve, lut: move lut }
+}
+
+/// Apply `ColorGrade` to a single linear sRGB color.
+pub fn grade_rgb_linear(g: film_project.ColorGrade, rgb: color.Rgb) -> color.Rgb {
+    let cg = compile_grade(g)
+    apply_compiled(cg, rgb)
+}
+
+priv fn apply_compiled(cg: CompiledGrade, rgb_in: color.Rgb) -> color.Rgb {
+    if !cg.grade.is_active() { return rgb_in }
+    let c = rgb_in
+    if std.f64.abs(cg.grade.exposure) > 0.0001 {
+        c = color.exposure(c, cg.grade.exposure.to_f32())
+    }
+    if cg.has_wb {
+        c = cg.wb.apply(c)
+    }
+    if std.f64.abs(cg.grade.contrast - 1.0) > 0.0001 {
+        let k = cg.grade.contrast.to_f32()
+        let pivot: f32 = 0.18
+        c = color.Rgb.new(
+            std.f32.max(0.0, (c.r - pivot) * k + pivot)
+            std.f32.max(0.0, (c.g - pivot) * k + pivot)
+            std.f32.max(0.0, (c.b - pivot) * k + pivot)
+        )
+    }
+    c = cg.lgg.apply(c)
+    if cg.has_perceptual {
+        c = cg.perceptual.apply(c)
+    }
+    if cg.curve is .Some(cv) {
+        c = cv.apply(c)
+    }
+    if cg.lut is .Some(lut) {
+        let sampled = lut.sample(c, .Tetrahedral)
+        let amt = std.num.clamp(cg.grade.lut_intensity, 0.0, 1.0).to_f32()
+        c = color.Rgb.new(
+            c.r + (sampled.r - c.r) * amt
+            c.g + (sampled.g - c.g) * amt
+            c.b + (sampled.b - c.b) * amt
+        )
+    }
+    c.clean()
+}
+
+/// Apply `ColorGrade` in-place to an RGBA8 `FrameBuffer`.
+pub fn apply_grade(mut fb: FrameBuffer, grade: film_project.ColorGrade) {
+    if !grade.is_active() { return }
+    let cg = compile_grade(grade)
+    let n = fb.width.to_u64() * fb.height.to_u64()
+    for i in 0..n {
+        let di = i * 4
+        if fb.rgba[di + 3] == 0u8 { continue }
+        let lin = color.Rgb.from_srgb_u8(fb.rgba[di], fb.rgba[di + 1], fb.rgba[di + 2])
+        let out = apply_compiled(cg, lin).to_srgb_u8()
+        fb.rgba[di] = out[0]
+        fb.rgba[di + 1] = out[1]
+        fb.rgba[di + 2] = out[2]
+    }
+}
+
+/// Summary metrics for the Color workspace video scopes (64-column luma waveform + RGB averages).
+pub struct ScopeSummary {
+    pub avg_r: f32 = 0.0
+    pub avg_g: f32 = 0.0
+    pub avg_b: f32 = 0.0
+    pub avg_luma: f32 = 0.0
+    pub peak_luma: f32 = 0.0
+    pub min_luma: f32 = 1.0
+    /// 64 vertical columns: `(min_luma, mean_luma, max_luma)` normalized `[0, 1]`.
+    pub columns: Vec<(f32, f32, f32)> = []
+}
+
+/// Compute a 64-column luma waveform and RGB parade summary from a rendered `FrameBuffer`.
+pub fn compute_scopes(fb: FrameBuffer) -> ScopeSummary {
+    let cols: u64 = 64
+    let columns: Vec<(f32, f32, f32)> = []
+    if fb.width == 0 || fb.height == 0 {
+        for _ in 0..cols { columns.push((0.0, 0.0, 0.0)) }
+        return ScopeSummary { columns: move columns }
+    }
+    let w = fb.width.to_u64()
+    let h = fb.height.to_u64()
+    let sum_r: f64 = 0.0
+    let sum_g: f64 = 0.0
+    let sum_b: f64 = 0.0
+    let sum_y: f64 = 0.0
+    let peak_y: f32 = 0.0
+    let min_y: f32 = 1.0
+    let total_samples: u64 = 0
+    let y_step = std.num.max(1u64, h / 36)
+
+    for c in 0..cols {
+        let x = std.num.min(w - 1, (c * w) / cols)
+        let c_min: f32 = 1.0
+        let c_max: f32 = 0.0
+        let c_sum: f64 = 0.0
+        let c_cnt: u64 = 0
+        let y: u64 = 0
+        while y < h {
+            let di = (y * w + x) * 4
+            let r = fb.rgba[di].to_f32() / 255.0
+            let g = fb.rgba[di + 1].to_f32() / 255.0
+            let b = fb.rgba[di + 2].to_f32() / 255.0
+            let luma = 0.2126 * r + 0.7152 * g + 0.0722 * b
+            if luma < c_min { c_min = luma }
+            if luma > c_max { c_max = luma }
+            if luma > peak_y { peak_y = luma }
+            if luma < min_y { min_y = luma }
+            c_sum += luma.to_f64()
+            sum_r += r.to_f64()
+            sum_g += g.to_f64()
+            sum_b += b.to_f64()
+            sum_y += luma.to_f64()
+            c_cnt += 1
+            total_samples += 1
+            y += y_step
+        }
+        let mean = if c_cnt > 0 { (c_sum / c_cnt.to_f64()).to_f32() } else { 0.0 }
+        columns.push((c_min, mean, c_max))
+    }
+    let denom = if total_samples > 0 { total_samples.to_f64() } else { 1.0 }
+    ScopeSummary {
+        avg_r: (sum_r / denom).to_f32()
+        avg_g: (sum_g / denom).to_f32()
+        avg_b: (sum_b / denom).to_f32()
+        avg_luma: (sum_y / denom).to_f32()
+        peak_luma: peak_y
+        min_luma: min_y
+        columns: move columns
+    }
+}

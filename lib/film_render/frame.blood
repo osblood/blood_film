@@ -1,0 +1,343 @@
+/// RGBA8 frame buffer, procedural video generators, 5x7 bitmap title renderer, and encoders.
+namespace film_render
+
+/// Error returned by rendering or encoding operations.
+pub struct RenderError {
+    pub detail: str
+}
+
+/// Straight RGBA8 video frame buffer (row-major, 4 bytes per pixel).
+pub struct FrameBuffer {
+    pub width: u32
+    pub height: u32
+    pub rgba: Vec<u8>
+}
+
+pub fn FrameBuffer.black(width: u32, height: u32) -> FrameBuffer {
+    let n = width.to_u64() * height.to_u64() * 4
+    let rgba = Vec.filled<u8>(n, 0u8)
+    let i: u64 = 3
+    while i < n {
+        rgba[i] = 255u8
+        i += 4
+    }
+    FrameBuffer { width, height, rgba: move rgba }
+}
+
+pub fn FrameBuffer.clear_transparent(width: u32, height: u32) -> FrameBuffer {
+    let n = width.to_u64() * height.to_u64() * 4
+    FrameBuffer { width, height, rgba: Vec.filled<u8>(n, 0u8) }
+}
+
+pub fn FrameBuffer.pixel_at(fb: FrameBuffer, x: u32, y: u32) -> [u8; 4] {
+    if x >= fb.width || y >= fb.height { return [0u8, 0u8, 0u8, 255u8] }
+    let idx = (y.to_u64() * fb.width.to_u64() + x.to_u64()) * 4
+    [fb.rgba[idx], fb.rgba[idx + 1], fb.rgba[idx + 2], fb.rgba[idx + 3]]
+}
+
+pub fn FrameBuffer.set_pixel(mut fb: FrameBuffer, x: u32, y: u32, r: u8, g: u8, b: u8, a: u8) {
+    if x >= fb.width || y >= fb.height { return }
+    let idx = (y.to_u64() * fb.width.to_u64() + x.to_u64()) * 4
+    fb.rgba[idx] = r
+    fb.rgba[idx + 1] = g
+    fb.rgba[idx + 2] = b
+    fb.rgba[idx + 3] = a
+}
+
+/// Convert `FrameBuffer` into Blood's `image.Image`.
+pub fn FrameBuffer.to_image(fb: FrameBuffer) -> image.Image {
+    image.Image { w: fb.width, h: fb.height, pixels: fb.rgba.clone() }
+}
+
+/// Encode frame as PNG bytes.
+pub fn encode_png(fb: FrameBuffer) -> Vec<u8> fails { RenderError } {
+    image.png_encode(fb.to_image()) catch {
+        _ => fail RenderError { detail: "PNG encoding failed" }
+    }
+}
+
+/// Encode frame as JPEG bytes (`quality` 1..100).
+pub fn encode_jpeg(fb: FrameBuffer, quality: u32 = 90) -> Vec<u8> fails { RenderError } {
+    let q = std.num.clamp(quality, 1u32, 100u32)
+    image.jpeg_encode(fb.to_image(), q) catch {
+        _ => fail RenderError { detail: "JPEG encoding failed" }
+    }
+}
+
+/// Encode frame as BMP bytes.
+pub fn encode_bmp(fb: FrameBuffer) -> Vec<u8> fails { RenderError } {
+    let img = fb.to_image()
+    image.bmp_encode(img) catch {
+        _ => fail RenderError { detail: "BMP encoding failed" }
+    }
+}
+
+/// Encoded lossless FFV1 frame packet alongside its codec configuration record.
+pub struct Ffv1Packet {
+    pub width: u32
+    pub height: u32
+    pub config: Vec<u8>
+    pub packet: Vec<u8>
+}
+
+/// Encode an RGBA8 frame using Blood's lossless FFV1 codec.
+pub fn encode_ffv1_frame(fb: FrameBuffer) -> Ffv1Packet fails { RenderError } {
+    let size = ffv1.Size { width: fb.width.to_u64(), height: fb.height.to_u64() }
+    let opts = ffv1.EncoderOptions { format: .Rgba8, cols: 2, rows: 2, crc: true, gop: 1 }
+    let enc = ffv1.Encoder.new(size, opts) catch {
+        _ => fail RenderError { detail: "FFV1 encoder init failed" }
+    }
+    let config = enc.configuration()
+    let packet = enc.encode(fb.rgba.view_of()) catch {
+        _ => fail RenderError { detail: "FFV1 frame encode failed" }
+    }
+    Ffv1Packet { width: fb.width, height: fb.height, config: move config, packet: move packet }
+}
+
+/// Decode an FFV1 RGBA8 frame packet back into a `FrameBuffer`.
+pub fn decode_ffv1_frame(pkt: Ffv1Packet) -> FrameBuffer fails { RenderError } {
+    let size = ffv1.Size { width: pkt.width.to_u64(), height: pkt.height.to_u64() }
+    let dec = ffv1.Decoder.new(size, pkt.config.view_of()) catch {
+        _ => fail RenderError { detail: "FFV1 decoder init failed" }
+    }
+    let rgba = dec.decode(pkt.packet.view_of()) catch {
+        _ => fail RenderError { detail: "FFV1 frame decode failed" }
+    }
+    FrameBuffer { width: pkt.width, height: pkt.height, rgba: move rgba }
+}
+
+/// Decode an image file (PNG, JPEG, BMP, GIF, WebP) from bytes and resample to `(width, height)`.
+pub fn decode_still_resized(bytes: [u8], width: u32, height: u32) -> FrameBuffer fails { RenderError } {
+    let img = image.decode(bytes, image.Caps.default()) catch {
+        _ => fail RenderError { detail: "failed to decode still image" }
+    }
+    let out = FrameBuffer.black(width, height)
+    if img.w == 0 || img.h == 0 || width == 0 || height == 0 { return move out }
+    for y in 0..height {
+        let sy = (y.to_u64() * img.h.to_u64()) / height.to_u64()
+        for x in 0..width {
+            let sx = (x.to_u64() * img.w.to_u64()) / width.to_u64()
+            let si = (sy * img.w.to_u64() + sx) * 4
+            let di = (y.to_u64() * width.to_u64() + x.to_u64()) * 4
+            if si + 3 < img.pixels.len() {
+                out.rgba[di] = img.pixels[si]
+                out.rgba[di + 1] = img.pixels[si + 1]
+                out.rgba[di + 2] = img.pixels[si + 2]
+                out.rgba[di + 3] = img.pixels[si + 3]
+            }
+        }
+    }
+    move out
+}
+
+/// Generate SMPTE 75% color bars with bottom PLUGE calibration strip.
+pub fn generate_color_bars(width: u32, height: u32) -> FrameBuffer {
+    let fb = FrameBuffer.black(width, height)
+    if width == 0 || height == 0 { return move fb }
+    let top_bars: [[u8; 3]; 7] = [
+        [191u8, 191u8, 191u8], // 75% White
+        [191u8, 191u8, 0u8],   // Yellow
+        [0u8, 191u8, 191u8],   // Cyan
+        [0u8, 191u8, 0u8],     // Green
+        [191u8, 0u8, 191u8],   // Magenta
+        [191u8, 0u8, 0u8],     // Red
+        [0u8, 0u8, 191u8],     // Blue
+    ]
+    let mid_bars: [[u8; 3]; 7] = [
+        [0u8, 0u8, 191u8],
+        [19u8, 19u8, 19u8],
+        [191u8, 0u8, 191u8],
+        [19u8, 19u8, 19u8],
+        [0u8, 191u8, 191u8],
+        [19u8, 19u8, 19u8],
+        [191u8, 191u8, 191u8],
+    ]
+    let y_mid = (height.to_u64() * 67) / 100
+    let y_bot = (height.to_u64() * 75) / 100
+    for y in 0..height.to_u64() {
+        for x in 0..width.to_u64() {
+            let col = std.num.min((x * 7) / width.to_u64(), 6)
+            let rgb: [u8; 3] = if y < y_mid {
+                top_bars[col]
+            } else if y < y_bot {
+                mid_bars[col]
+            } else {
+                let seg = (x * 6) / width.to_u64()
+                match seg {
+                    0 => [0u8, 33u8, 76u8]
+                    1 => [255u8, 255u8, 255u8]
+                    2 => [50u8, 0u8, 106u8]
+                    3 => [19u8, 19u8, 19u8]
+                    4 => [9u8, 9u8, 9u8]
+                    _ => [29u8, 29u8, 29u8]
+                }
+            }
+            let di = (y * width.to_u64() + x) * 4
+            fb.rgba[di] = rgb[0]
+            fb.rgba[di + 1] = rgb[1]
+            fb.rgba[di + 2] = rgb[2]
+            fb.rgba[di + 3] = 255u8
+        }
+    }
+    move fb
+}
+
+/// Generate a smoothly animated cinematic gradient frame with subtle horizon sun/motion over time.
+pub fn generate_gradient(width: u32, height: u32, a: film_project.ColorU8, b: film_project.ColorU8, seconds: f64) -> FrameBuffer {
+    let fb = FrameBuffer.black(width, height)
+    if width == 0 || height == 0 { return move fb }
+    let shift = std.f64.sin(seconds * 0.9) * 0.14
+    let sun_x = 0.5 + std.f64.sin(seconds * 0.5) * 0.18
+    let sun_y = 0.42
+    let wf = std.num.max(1.0, (width - 1).to_f64())
+    let hf = std.num.max(1.0, (height - 1).to_f64())
+    for y in 0..height.to_u64() {
+        let ny = y.to_f64() / hf
+        for x in 0..width.to_u64() {
+            let nx = x.to_f64() / wf
+            let t = std.num.clamp(ny * 0.8 + nx * 0.2 + shift, 0.0, 1.0)
+            let dx = (nx - sun_x) * (wf / hf)
+            let dy = ny - sun_y
+            let dist2 = dx * dx + dy * dy
+            let glow = std.num.clamp(0.28 / (1.0 + dist2 * 18.0), 0.0, 0.35)
+            let r = std.num.clamp(a.r.to_f64() * (1.0 - t) + b.r.to_f64() * t + glow * 255.0, 0.0, 255.0).to_u8()
+            let g = std.num.clamp(a.g.to_f64() * (1.0 - t) + b.g.to_f64() * t + glow * 210.0, 0.0, 255.0).to_u8()
+            let bl = std.num.clamp(a.b.to_f64() * (1.0 - t) + b.b.to_f64() * t + glow * 130.0, 0.0, 255.0).to_u8()
+            let di = (y * width.to_u64() + x) * 4
+            fb.rgba[di] = r
+            fb.rgba[di + 1] = g
+            fb.rgba[di + 2] = bl
+            fb.rgba[di + 3] = 255u8
+        }
+    }
+    move fb
+}
+
+/// Generate a solid color matte.
+pub fn generate_solid(width: u32, height: u32, c: film_project.ColorU8) -> FrameBuffer {
+    let fb = FrameBuffer.black(width, height)
+    let n = width.to_u64() * height.to_u64()
+    for i in 0..n {
+        let di = i * 4
+        fb.rgba[di] = c.r
+        fb.rgba[di + 1] = c.g
+        fb.rgba[di + 2] = c.b
+        fb.rgba[di + 3] = c.a
+    }
+    move fb
+}
+
+/// Generate an alpha checkerboard pattern.
+pub fn generate_checker(width: u32, height: u32, cell: u32 = 16) -> FrameBuffer {
+    let fb = FrameBuffer.black(width, height)
+    let sz = if cell == 0 { 16u32 } else { cell }
+    for y in 0..height {
+        for x in 0..width {
+            let light = ((x / sz) + (y / sz)) % 2 == 0
+            let v: u8 = if light { 210u8 } else { 145u8 }
+            fb.set_pixel(x, y, v, v, v, 255u8)
+        }
+    }
+    move fb
+}
+
+/// Compact 5x7 uppercase bitmap glyph rows (5 bits per row, MSB left).
+priv fn glyph_rows(ch: u8) -> [u8; 7] {
+    let c = if ch >= 97 && ch <= 122 { ch - 32 } else { ch }
+    match c {
+        65 => [14, 17, 17, 31, 17, 17, 17] // A
+        66 => [30, 17, 17, 30, 17, 17, 30] // B
+        67 => [14, 17, 16, 16, 16, 17, 14] // C
+        68 => [28, 18, 17, 17, 17, 18, 28] // D
+        69 => [31, 16, 16, 30, 16, 16, 31] // E
+        70 => [31, 16, 16, 30, 16, 16, 16] // F
+        71 => [14, 17, 16, 23, 17, 17, 15] // G
+        72 => [17, 17, 17, 31, 17, 17, 17] // H
+        73 => [14, 4, 4, 4, 4, 4, 14]      // I
+        74 => [7, 2, 2, 2, 18, 18, 12]     // J
+        75 => [17, 18, 20, 24, 20, 18, 17] // K
+        76 => [16, 16, 16, 16, 16, 16, 31] // L
+        77 => [17, 27, 21, 21, 17, 17, 17] // M
+        78 => [17, 25, 21, 19, 17, 17, 17] // N
+        79 => [14, 17, 17, 17, 17, 17, 14] // O
+        80 => [30, 17, 17, 30, 16, 16, 16] // P
+        81 => [14, 17, 17, 17, 21, 18, 13] // Q
+        82 => [30, 17, 17, 30, 20, 18, 17] // R
+        83 => [15, 16, 16, 14, 1, 1, 30]   // S
+        84 => [31, 4, 4, 4, 4, 4, 4]       // T
+        85 => [17, 17, 17, 17, 17, 17, 14] // U
+        86 => [17, 17, 17, 17, 17, 10, 4]  // V
+        87 => [17, 17, 17, 21, 21, 27, 17] // W
+        88 => [17, 17, 10, 4, 10, 17, 17]  // X
+        89 => [17, 17, 10, 4, 4, 4, 4]     // Y
+        90 => [31, 1, 2, 4, 8, 16, 31]     // Z
+        48 => [14, 17, 19, 21, 25, 17, 14] // 0
+        49 => [4, 12, 4, 4, 4, 4, 14]      // 1
+        50 => [14, 17, 1, 6, 8, 16, 31]    // 2
+        51 => [30, 1, 1, 14, 1, 1, 30]     // 3
+        52 => [2, 6, 10, 18, 31, 2, 2]     // 4
+        53 => [31, 16, 30, 1, 1, 17, 14]   // 5
+        54 => [14, 16, 30, 17, 17, 17, 14] // 6
+        55 => [31, 1, 2, 4, 8, 8, 8]       // 7
+        56 => [14, 17, 17, 14, 17, 17, 14] // 8
+        57 => [14, 17, 17, 15, 1, 1, 14]   // 9
+        58 => [0, 4, 4, 0, 4, 4, 0]        // :
+        45 => [0, 0, 0, 31, 0, 0, 0]       // -
+        46 => [0, 0, 0, 0, 0, 4, 4]        // .
+        _ => [0, 0, 0, 0, 0, 0, 0]
+    }
+}
+
+priv fn draw_text_line(mut fb: FrameBuffer, text: str, x0: u32, y0: u32, scale: u32, col: film_project.ColorU8) {
+    let s = if scale == 0 { 1u32 } else { scale }
+    let adv = 6u32 * s
+    for i in 0..text.len() {
+        let rows = glyph_rows(text.byte(i))
+        let gx = x0 + i.to_u32() * adv
+        for ry in 0..7u32 {
+            let bits = rows[ry.to_u64()]
+            for rx in 0..5u32 {
+                let mask: u8 = (1u8 << (4u32 - rx).to_u8())
+                if (bits & mask) != 0u8 {
+                    for sy in 0..s {
+                        for sx in 0..s {
+                            fb.set_pixel(gx + rx * s + sx, y0 + ry * s + sy, col.r, col.g, col.b, col.a)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// Generate a transparent lower-third / title card overlay with backing bar, accent stripe, and bitmap text.
+pub fn generate_title_card(
+    width: u32, height: u32, title: str, subtitle: str, bg: film_project.ColorU8, accent: film_project.ColorU8
+) -> FrameBuffer {
+    let fb = FrameBuffer.clear_transparent(width, height)
+    if width < 16 || height < 16 { return move fb }
+    let bar_x = width / 12
+    let bar_y = (height * 66) / 100
+    let bar_w = (width * 62) / 100
+    let bar_h = (height * 22) / 100
+    let stripe_w = std.num.max(4u32, width / 96)
+    for y in bar_y..std.num.min(height, bar_y + bar_h) {
+        for x in bar_x..std.num.min(width, bar_x + bar_w) {
+            if x < bar_x + stripe_w {
+                fb.set_pixel(x, y, accent.r, accent.g, accent.b, 255u8)
+            } else {
+                fb.set_pixel(x, y, bg.r, bg.g, bg.b, bg.a)
+            }
+        }
+    }
+    let scale_title = std.num.max(1u32, height / 140)
+    let scale_sub = std.num.max(1u32, height / 220)
+    let tx = bar_x + stripe_w + std.num.max(6u32, width / 50)
+    let ty = bar_y + std.num.max(4u32, bar_h / 6)
+    let white = film_project.ColorU8 { r: 248, g: 249, b: 252, a: 255 }
+    draw_text_line(mut fb, title, tx, ty, scale_title, white)
+    if !subtitle.is_empty() {
+        draw_text_line(mut fb, subtitle, tx, ty + 9u32 * scale_title, scale_sub, accent)
+    }
+    move fb
+}

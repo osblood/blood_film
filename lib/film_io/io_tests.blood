@@ -1,0 +1,58 @@
+namespace film_io
+
+test "bfilm ZIP archive and plain JSON round-trip" {
+    let demo = film_project.Project.demo()
+    let zipped = pack_bfilm_zip(demo)?
+    assert zipped.len() > 100 && zipped[0] == 0x50u8 && zipped[1] == 0x4bu8
+    let unpacked = unpack_bfilm(zipped.view_of())?
+    assert unpacked.name == demo.name
+    assert unpacked.media.len() == demo.media.len()
+    assert unpacked.sequences[0].duration_ticks() == demo.sequences[0].duration_ticks()
+
+    let json = project_to_json(demo)
+    let from_json = unpack_bfilm(std.bytes.of_str(json).view_of())?
+    assert from_json.sequences[0].clip_count() == demo.sequences[0].clip_count()
+}
+
+test "CMX 3600 EDL export and re-import round-trip" {
+    let demo = film_project.Project.demo()
+    let edl = export_edl(demo, 0)?
+    assert edl.contains("TITLE: Main Sequence")
+    assert edl.contains("FCM: NON-DROP FRAME")
+    assert edl.contains("* FROM CLIP NAME: Sunset Horizon")
+    assert edl.contains("* LOC:")
+
+    let imported = import_edl(edl, film_time.FPS_24)?
+    imported.validate()?
+    assert imported.sequences[0].video_tracks[0].clips.len() == 3
+    assert imported.sequences[0].markers.len() == 3
+    assert imported.sequences[0].video_tracks[0].clips[1].transition_in.kind == .CrossDissolve
+}
+
+test "FCPXML and OTIO exports produce valid structured documents" {
+    let demo = film_project.Project.demo()
+    let xml = export_fcpxml(demo, 0)?
+    assert xml.contains("<fcpxml version=\"1.10\">")
+    assert xml.contains("<asset-clip ")
+    assert xml.contains("Sunset Horizon")
+
+    let otio = export_otio_json(demo, 0)?
+    assert otio.contains("\"OTIO_SCHEMA\": \"Timeline.1\"")
+    assert otio.contains("\"OTIO_SCHEMA\": \"Clip.2\"")
+}
+
+test "disk save/load, PNG frame write, and WAV export using MemFs" {
+    provide { std.sys.MemFs } {
+        let demo = film_project.Project.demo()
+        save_project_file("/proj/cut.bfilm", demo)?
+        let loaded = load_project_file("/proj/cut.bfilm")?
+        assert loaded.name == demo.name
+
+        let fb = film_render.render_frame(loaded, 0, film_time.TICKS_PER_SECOND * 3, 160, 90)
+        let png_bytes = write_frame_file("/out/frame.png", fb)?
+        assert png_bytes > 100
+
+        let wav_bytes = render_audio_wav(loaded, 0, "/out/mix.wav")?
+        assert wav_bytes > 1000
+    }
+}

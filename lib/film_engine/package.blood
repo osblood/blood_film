@@ -1,0 +1,11 @@
+/// Unified JSON command registry, session state, undo/redo execution, and JSONL batch runner
+/// shared by the Blood Film desktop UI, headless CLI, and AI agents.
+Package {
+    name: "film_engine"
+    deps: [
+        Dep { name: "film_time", source: .Path { path: "../film_time" } }
+        Dep { name: "film_project", source: .Path { path: "../film_project" } }
+        Dep { name: "film_render", source: .Path { path: "../film_render" } }
+        Dep { name: "film_io", source: .Path { path: "../film_io" } }
+    ]
+}

@@ -1,0 +1,6 @@
+title    = "Blood Film Manual"
+subtitle = "Native Non-Linear Video Editor in Blood (hfilm)"
+author   = "Hero Engineering"
+date     = "2026"
+template = "clean-eu"
+formats  = ["pdf", "ebook"]

@@ -1,0 +1,23 @@
+/// `hfilm`: Blood Film native GPU non-linear video editor and headless CLI.
+Package {
+    name: "hfilm"
+    entry: "hfilm.main"
+    ffi: .Some { value: Ffi { symbols: [] } }
+    deps: [
+        Dep { name: "film_time", source: .Path { path: "../lib/film_time" } }
+        Dep { name: "film_project", source: .Path { path: "../lib/film_project" } }
+        Dep { name: "film_render", source: .Path { path: "../lib/film_render" } }
+        Dep { name: "film_io", source: .Path { path: "../lib/film_io" } }
+        Dep { name: "film_engine", source: .Path { path: "../lib/film_engine" } }
+        Dep { name: "ui", source: .Blood, allow_ffi: true, allow_callbacks: ["blood_ui_live_relayout_cb"] }
+        Dep { name: "ui.tokens", source: .Blood }
+        Dep { name: "poraui.core" }
+        Dep { name: "poraui.theme" }
+        Dep { name: "poraui" }
+        Dep { name: "poraui.scene" }
+        Dep { name: "poraui.capture", allow_ffi: true, caps: [.Env, .Fs, .Process, .Stdio] }
+        Dep { name: "rpcbin" }
+        Dep { name: "command_line" }
+        Dep { name: "ui_debug", allow_ffi: true }
+    ]
+}

@@ -1,0 +1,627 @@
+/// Unified JSON command dispatcher and JSONL script runner.
+namespace film_engine
+
+/// Compact summary returned by `project.info`.
+@derive(std.Json)
+pub struct ProjectInfo {
+    pub name: str
+    pub sequence_name: str
+    pub width: u32
+    pub height: u32
+    pub fps: str
+    pub duration_tc: str
+    pub playhead_tc: str
+    pub media_count: u64
+    pub video_tracks: u64
+    pub audio_tracks: u64
+    pub clip_count: u64
+    pub marker_count: u64
+    pub can_undo: bool
+    pub can_redo: bool
+}
+
+/// Build a structured `ProjectInfo` summary of the active session.
+pub fn Session.info(s: Session) -> ProjectInfo {
+    if s.project.sequences.len() == 0 {
+        return ProjectInfo {
+            name: s.project.name.clone(), sequence_name: "", width: 0, height: 0, fps: "24 fps"
+            duration_tc: "00:00:00:00", playhead_tc: "00:00:00:00"
+            media_count: s.project.media.len(), video_tracks: 0, audio_tracks: 0
+            clip_count: 0, marker_count: 0, can_undo: s.history.can_undo(), can_redo: s.history.can_redo()
+        }
+    }
+    let seq = s.project.sequences[s.seq_idx()].clone()
+    let fps = seq.settings.fps
+    ProjectInfo {
+        name: s.project.name.clone()
+        sequence_name: seq.name.clone()
+        width: seq.settings.width
+        height: seq.settings.height
+        fps: fps.label()
+        duration_tc: film_time.format_timecode(seq.duration_ticks(), fps, seq.settings.drop_frame)
+        playhead_tc: film_time.format_timecode(seq.playhead_tick, fps, seq.settings.drop_frame)
+        media_count: s.project.media.len()
+        video_tracks: seq.video_tracks.len()
+        audio_tracks: seq.audio_tracks.len()
+        clip_count: seq.clip_count()
+        marker_count: seq.markers.len()
+        can_undo: s.history.can_undo()
+        can_redo: s.history.can_redo()
+    }
+}
+
+// --- JSON param structs ---
+
+@derive(std.Json)
+priv struct NewProjectParams {
+    name: Option<str> = .None
+    fps: Option<str> = .None
+    width: Option<u32> = .None
+    height: Option<u32> = .None
+}
+
+@derive(std.Json)
+priv struct PathParams { path: str }
+
+@derive(std.Json)
+priv struct OptPathParams { path: Option<str> = .None }
+
+@derive(std.Json)
+priv struct MediaAddParams {
+    name: str
+    kind: str = "gradient"
+    seconds: Option<f64> = .None
+    path: Option<str> = .None
+    title: Option<str> = .None
+    subtitle: Option<str> = .None
+    tone_hz: Option<f64> = .None
+    bin: Option<str> = .None
+}
+
+@derive(std.Json)
+priv struct TrackAddParams {
+    kind: str = "video"
+    name: str
+}
+
+@derive(std.Json)
+priv struct TrackSetParams {
+    track: str
+    muted: Option<bool> = .None
+    solo: Option<bool> = .None
+    visible: Option<bool> = .None
+    volume_db: Option<f64> = .None
+    pan: Option<f64> = .None
+}
+
+@derive(std.Json)
+priv struct ClipAddParams {
+    track: str = "V1"
+    media_id: u64
+    start: Option<str> = .None
+    duration: Option<str> = .None
+    label: Option<str> = .None
+}
+
+@derive(std.Json)
+priv struct ClipSplitParams {
+    clip_id: Option<u64> = .None
+    at: Option<str> = .None
+}
+
+@derive(std.Json)
+priv struct ClipTrimParams {
+    clip_id: u64
+    start: str
+    duration: str
+    ripple: Option<bool> = .None
+}
+
+@derive(std.Json)
+priv struct ClipMoveParams {
+    clip_id: u64
+    start: str
+}
+
+@derive(Copy, std.Json)
+priv struct ClipRemoveParams {
+    clip_id: u64
+    ripple: Option<bool> = .None
+}
+
+@derive(Copy, std.Json)
+priv struct ClipIdParams { clip_id: u64 }
+
+@derive(std.Json)
+priv struct TransitionSetParams {
+    clip_id: u64
+    kind: str
+    frames: Option<i64> = .None
+    side: Option<str> = .None
+}
+
+@derive(std.Json)
+priv struct ColorGradeParams {
+    clip_id: u64
+    exposure: Option<f64> = .None
+    contrast: Option<f64> = .None
+    saturation: Option<f64> = .None
+    temperature: Option<f64> = .None
+    tint: Option<f64> = .None
+    vibrance: Option<f64> = .None
+    lift: Option<f64> = .None
+    gamma: Option<f64> = .None
+    gain: Option<f64> = .None
+}
+
+@derive(std.Json)
+priv struct ColorPresetParams {
+    clip_id: u64
+    preset: str
+}
+
+@derive(std.Json)
+priv struct KeyframeSetParams {
+    clip_id: u64
+    param: str
+    at: str
+    value: f64
+}
+
+@derive(std.Json)
+priv struct MarkerAddParams {
+    name: str
+    at: Option<str> = .None
+    color: Option<str> = .None
+    comment: Option<str> = .None
+}
+
+@derive(std.Json)
+priv struct SeekParams { at: Option<str> = .None }
+
+@derive(Copy, std.Json)
+priv struct StepParams { frames: i64 = 1 }
+
+@derive(std.Json)
+priv struct ExportFrameParams {
+    path: str
+    at: Option<str> = .None
+    width: Option<u32> = .None
+    height: Option<u32> = .None
+}
+
+@derive(std.Json)
+priv struct ScriptLine {
+    id: str
+    params: Option<str> = .None
+}
+
+priv fn decode_params<T: std.Json>(json_str: str) -> T fails { EngineError } {
+    let raw = if json_str.trim().is_empty() { "{}" } else { json_str }
+    std.json.decode<T>(raw) catch {
+        std.json.Bad { .. } => fail EngineError { detail: "invalid JSON params: $raw" }
+    }
+}
+
+priv fn parse_media_kind(kind: str) -> film_project.MediaKind fails { EngineError } {
+    match std.text.ascii_lower_str(kind.trim()) {
+        "bars" | "color_bars" | "colorbars" => .ColorBars
+        "gradient" => .Gradient
+        "solid" | "matte" => .Solid
+        "checker" => .Checker
+        "title" | "graphic" => .Title
+        "image" | "still" | "image_file" => .ImageFile
+        "tone" | "audio_tone" => .AudioTone
+        "wav" | "audio_wav" => .AudioWav
+        other => fail EngineError { detail: "unknown media kind: $other" }
+    }
+}
+
+priv fn parse_at(s: Session, text: Option<str>, fallback_tick: i64) -> i64 fails { EngineError } {
+    let .Some(raw) = text else { return fallback_tick }
+    film_time.parse_time_arg(raw, s.settings().fps) catch {
+        film_time.TimeError { detail } => fail EngineError { detail }
+    }
+}
+
+/// Execute one engine command by ID with a JSON parameter object. Returns JSON result text.
+pub fn Session.execute(mut s: Session, id: str, params_json: str = "{}") -> str needs { std.sys.Fs } fails { EngineError } {
+    match id {
+        "project.new" => {
+            let p = decode_params<NewProjectParams>(params_json)?
+            let fps = if p.fps is .Some(f) {
+                film_time.FrameRate.parse(f) catch { film_time.TimeError { detail } => fail EngineError { detail } }
+            } else { film_time.FPS_24 }
+            let settings = film_project.SequenceSettings {
+                width: p.width ?? 1280u32
+                height: p.height ?? 720u32
+                fps
+                drop_frame: fps.supports_drop_frame()
+                sample_rate: 48000
+                channels: 2
+            }
+            s.project = film_project.Project.new(p.name ?? "Untitled Film", settings)
+            s.history = film_project.History.new()
+            s.selected_clip_id = .None
+            s.dirty = false
+            std.json.encode(s.info())
+        }
+        "project.demo" => {
+            let demo = Session.demo()
+            s.project = demo.project
+            s.history = film_project.History.new()
+            s.selected_clip_id = demo.selected_clip_id
+            s.dirty = false
+            std.json.encode(s.info())
+        }
+        "project.info" => std.json.encode(s.info())
+        "project.open" => {
+            let p = decode_params<PathParams>(params_json)?
+            let loaded = film_io.load_project_file(p.path) catch {
+                film_io.IoError { detail } => fail EngineError { detail }
+            }
+            s.project = move loaded
+            s.history = film_project.History.new()
+            s.project_path = p.path.clone()
+            s.dirty = false
+            std.json.encode(s.info())
+        }
+        "project.save" => {
+            let p = decode_params<PathParams>(params_json)?
+            film_io.save_project_file(p.path, s.project) catch {
+                film_io.IoError { detail } => fail EngineError { detail }
+            }
+            s.project_path = p.path.clone()
+            s.dirty = false
+            "{\"saved\":${std.json.encode(p.path)}}"
+        }
+        "media.add" => {
+            let p = decode_params<MediaAddParams>(params_json)?
+            let kind = parse_media_kind(p.kind)?
+            let dur = film_time.ticks_from_seconds(p.seconds ?? 4.0)
+            s.begin_edit("Add Media ${p.name}")
+            let item = film_project.MediaItem {
+                id: 0, name: p.name.clone(), kind, bin: p.bin ?? "Master"
+                path: p.path ?? "", duration_ticks: dur, fps: s.settings().fps
+                title_text: p.title ?? p.name.clone(), subtitle_text: p.subtitle ?? ""
+                tone_hz: p.tone_hz ?? 440.0
+            }
+            let mid = s.project.add_media(move item)
+            "{\"media_id\":$mid}"
+        }
+        "track.add" => {
+            let p = decode_params<TrackAddParams>(params_json)?
+            let kind = if std.text.ascii_lower_str(p.kind) == "audio" { film_project.TrackKind.Audio } else { film_project.TrackKind.Video }
+            s.begin_edit("Add Track ${p.name}")
+            let tid = s.project.add_track(kind, p.name) catch {
+                film_project.ProjectError { detail } => fail EngineError { detail }
+            }
+            "{\"track_id\":$tid}"
+        }
+        "track.set" => {
+            let p = decode_params<TrackSetParams>(params_json)?
+            let si = s.seq_idx()
+            s.begin_edit("Track ${p.track}")
+            let found = false
+            for i in 0..s.project.sequences[si].video_tracks.len() {
+                if s.project.sequences[si].video_tracks[i].name == p.track {
+                    if p.visible is .Some(v) { s.project.sequences[si].video_tracks[i].visible = v }
+                    if p.muted is .Some(v) { s.project.sequences[si].video_tracks[i].muted = v }
+                    if p.solo is .Some(v) { s.project.sequences[si].video_tracks[i].solo = v }
+                    found = true
+                }
+            }
+            for i in 0..s.project.sequences[si].audio_tracks.len() {
+                if s.project.sequences[si].audio_tracks[i].name == p.track {
+                    if p.muted is .Some(v) { s.project.sequences[si].audio_tracks[i].muted = v }
+                    if p.solo is .Some(v) { s.project.sequences[si].audio_tracks[i].solo = v }
+                    if p.volume_db is .Some(v) { s.project.sequences[si].audio_tracks[i].volume_db = std.num.clamp(v, -60.0, 12.0) }
+                    if p.pan is .Some(v) { s.project.sequences[si].audio_tracks[i].pan = std.num.clamp(v, -1.0, 1.0) }
+                    found = true
+                }
+            }
+            if !found { fail EngineError { detail: "track ${p.track} not found" } }
+            "{\"track\":${std.json.encode(p.track)},\"ok\":true}"
+        }
+        "clip.add" => {
+            let p = decode_params<ClipAddParams>(params_json)?
+            let start = parse_at(s, p.start, s.playhead())?
+            let dur = if p.duration is .Some(d) {
+                film_time.parse_time_arg(d, s.settings().fps) catch { film_time.TimeError { detail } => fail EngineError { detail } }
+            } else { 0 }
+            s.begin_edit("Add Clip")
+            let cid = s.project.add_clip(p.track, p.media_id, start, dur, 0, p.label ?? "blue") catch {
+                film_project.ProjectError { detail } => fail EngineError { detail }
+            }
+            s.selected_clip_id = .Some(cid)
+            "{\"clip_id\":$cid}"
+        }
+        "clip.split" => {
+            let p = decode_params<ClipSplitParams>(params_json)?
+            let at = parse_at(s, p.at, s.playhead())?
+            s.begin_edit("Razor Split")
+            if p.clip_id is .Some(cid) {
+                let new_id = s.project.split_clip(cid, at) catch {
+                    film_project.ProjectError { detail } => fail EngineError { detail }
+                }
+                s.selected_clip_id = .Some(new_id)
+                return "{\"new_clip_id\":$new_id}"
+            }
+            let created = s.project.razor_all(at) catch {
+                film_project.ProjectError { detail } => fail EngineError { detail }
+            }
+            "{\"created\":${created.len()}}"
+        }
+        "clip.trim" => {
+            let p = decode_params<ClipTrimParams>(params_json)?
+            let start = parse_at(s, .Some(p.start), 0)?
+            let dur = parse_at(s, .Some(p.duration), film_time.TICKS_PER_SECOND)?
+            s.begin_edit("Trim Clip")
+            s.project.trim_clip(p.clip_id, start, dur, p.ripple ?? false) catch {
+                film_project.ProjectError { detail } => fail EngineError { detail }
+            }
+            "{\"clip_id\":${p.clip_id},\"ok\":true}"
+        }
+        "clip.move" => {
+            let p = decode_params<ClipMoveParams>(params_json)?
+            let start = parse_at(s, .Some(p.start), 0)?
+            s.begin_edit("Move Clip")
+            s.project.move_clip(p.clip_id, start) catch {
+                film_project.ProjectError { detail } => fail EngineError { detail }
+            }
+            "{\"clip_id\":${p.clip_id},\"ok\":true}"
+        }
+        "clip.remove" => {
+            let p = decode_params<ClipRemoveParams>(params_json)?
+            let ripple = p.ripple ?? false
+            s.begin_edit(if ripple { "Ripple Delete" } else { "Delete Clip" })
+            let removed = s.project.remove_clip(p.clip_id, ripple) catch {
+                film_project.ProjectError { detail } => fail EngineError { detail }
+            }
+            if !removed { fail EngineError { detail: "clip ${p.clip_id} not found" } }
+            if s.selected_clip_id == .Some(p.clip_id) { s.selected_clip_id = .None }
+            "{\"removed\":true,\"ripple\":$ripple}"
+        }
+        "clip.select" => {
+            let p = decode_params<ClipIdParams>(params_json)?
+            if s.project.find_clip(p.clip_id) is .None { fail EngineError { detail: "clip ${p.clip_id} not found" } }
+            s.selected_clip_id = .Some(p.clip_id)
+            "{\"selected\":${p.clip_id}}"
+        }
+        "transition.set" => {
+            let p = decode_params<TransitionSetParams>(params_json)?
+            let kind = film_project.TransitionKind.parse(p.kind) catch {
+                film_project.ProjectError { detail } => fail EngineError { detail }
+            }
+            let .Some(clip) = s.project.find_clip(p.clip_id) else {
+                fail EngineError { detail: "clip ${p.clip_id} not found" }
+            }
+            let frames = p.frames ?? 12
+            let dur = s.settings().fps.tick_of(frames)
+            s.begin_edit("Set Transition")
+            if (p.side ?? "in") == "out" {
+                clip.transition_out = film_project.ClipTransition { kind, duration_ticks: dur }
+            } else {
+                clip.transition_in = film_project.ClipTransition { kind, duration_ticks: dur }
+            }
+            let _ = s.project.update_clip(move clip) catch {
+                film_project.ProjectError { detail } => fail EngineError { detail }
+            }
+            "{\"clip_id\":${p.clip_id},\"transition\":${std.json.encode(kind.label())}}"
+        }
+        "color.grade" => {
+            let p = decode_params<ColorGradeParams>(params_json)?
+            let .Some(clip) = s.project.find_clip(p.clip_id) else {
+                fail EngineError { detail: "clip ${p.clip_id} not found" }
+            }
+            s.begin_edit("Color Grade")
+            clip.grade.enabled = true
+            if p.exposure is .Some(v) { clip.grade.exposure = std.num.clamp(v, -4.0, 4.0) }
+            if p.contrast is .Some(v) { clip.grade.contrast = std.num.clamp(v, 0.2, 2.0) }
+            if p.saturation is .Some(v) { clip.grade.saturation = std.num.clamp(v, 0.0, 2.5) }
+            if p.temperature is .Some(v) { clip.grade.temperature = std.num.clamp(v, 2000.0, 12000.0) }
+            if p.tint is .Some(v) { clip.grade.tint = std.num.clamp(v, -1.0, 1.0) }
+            if p.vibrance is .Some(v) { clip.grade.vibrance = std.num.clamp(v, -1.0, 1.0) }
+            if p.lift is .Some(v) {
+                let c = std.num.clamp(v, -0.5, 0.5)
+                clip.grade.lift_r = c
+                clip.grade.lift_g = c
+                clip.grade.lift_b = c
+            }
+            if p.gamma is .Some(v) {
+                let c = std.num.clamp(v, 0.2, 3.0)
+                clip.grade.gamma_r = c
+                clip.grade.gamma_g = c
+                clip.grade.gamma_b = c
+            }
+            if p.gain is .Some(v) {
+                let c = std.num.clamp(v, 0.2, 3.0)
+                clip.grade.gain_r = c
+                clip.grade.gain_g = c
+                clip.grade.gain_b = c
+            }
+            let _ = s.project.update_clip(move clip) catch {
+                film_project.ProjectError { detail } => fail EngineError { detail }
+            }
+            "{\"clip_id\":${p.clip_id},\"graded\":true}"
+        }
+        "color.preset" => {
+            let p = decode_params<ColorPresetParams>(params_json)?
+            let preset = film_project.ColorPreset.parse(p.preset) catch {
+                film_project.ProjectError { detail } => fail EngineError { detail }
+            }
+            let .Some(clip) = s.project.find_clip(p.clip_id) else {
+                fail EngineError { detail: "clip ${p.clip_id} not found" }
+            }
+            s.begin_edit("Look ${preset.label()}")
+            clip.grade = film_project.ColorGrade.from_preset(preset)
+            let _ = s.project.update_clip(move clip) catch {
+                film_project.ProjectError { detail } => fail EngineError { detail }
+            }
+            "{\"clip_id\":${p.clip_id},\"preset\":${std.json.encode(preset.label())}}"
+        }
+        "color.reset" => {
+            let p = decode_params<ClipIdParams>(params_json)?
+            let .Some(clip) = s.project.find_clip(p.clip_id) else {
+                fail EngineError { detail: "clip ${p.clip_id} not found" }
+            }
+            s.begin_edit("Reset Color Grade")
+            clip.grade = film_project.ColorGrade.neutral()
+            let _ = s.project.update_clip(move clip) catch {
+                film_project.ProjectError { detail } => fail EngineError { detail }
+            }
+            "{\"clip_id\":${p.clip_id},\"reset\":true}"
+        }
+        "keyframe.set" => {
+            let p = decode_params<KeyframeSetParams>(params_json)?
+            let .Some(clip) = s.project.find_clip(p.clip_id) else {
+                fail EngineError { detail: "clip ${p.clip_id} not found" }
+            }
+            let at = parse_at(s, .Some(p.at), 0)?
+            s.begin_edit("Set Keyframe ${p.param}")
+            match p.param {
+                "opacity" => clip.transform.opacity_keys.set(at, std.num.clamp(p.value, 0.0, 1.0), .Linear)
+                "scale" => clip.transform.scale_keys.set(at, std.num.clamp(p.value, 0.05, 8.0), .Linear)
+                "volume_db" => clip.audio.volume_keys.set(at, std.num.clamp(p.value, -60.0, 18.0), .Linear)
+                other => fail EngineError { detail: "unsupported keyframe param: $other" }
+            }
+            let _ = s.project.update_clip(move clip) catch {
+                film_project.ProjectError { detail } => fail EngineError { detail }
+            }
+            "{\"clip_id\":${p.clip_id},\"param\":${std.json.encode(p.param)},\"ok\":true}"
+        }
+        "marker.add" => {
+            let p = decode_params<MarkerAddParams>(params_json)?
+            let at = parse_at(s, p.at, s.playhead())?
+            s.begin_edit("Add Marker ${p.name}")
+            let mid = s.project.add_marker(at, p.name, p.comment ?? "", p.color ?? "green") catch {
+                film_project.ProjectError { detail } => fail EngineError { detail }
+            }
+            "{\"marker_id\":$mid}"
+        }
+        "transport.seek" => {
+            let p = decode_params<SeekParams>(params_json)?
+            let at = std.num.max(0i64, parse_at(s, p.at, 0)?)
+            let si = s.seq_idx()
+            if s.project.sequences.len() > 0 { s.project.sequences[si].playhead_tick = at }
+            let tc = film_time.format_timecode(at, s.settings().fps, s.settings().drop_frame)
+            "{\"playhead_tc\":${std.json.encode(tc)}}"
+        }
+        "transport.step" => {
+            let p = decode_params<StepParams>(params_json)?
+            let si = s.seq_idx()
+            let fps = s.settings().fps
+            let next = std.num.max(0i64, s.playhead() + fps.tick_of(p.frames))
+            if s.project.sequences.len() > 0 { s.project.sequences[si].playhead_tick = next }
+            let tc = film_time.format_timecode(next, fps, s.settings().drop_frame)
+            "{\"playhead_tc\":${std.json.encode(tc)}}"
+        }
+        "transport.markIn" => {
+            let p = decode_params<SeekParams>(params_json)?
+            let at = std.num.max(0i64, parse_at(s, p.at, s.playhead())?)
+            let si = s.seq_idx()
+            if s.project.sequences.len() > 0 { s.project.sequences[si].mark_in = .Some(at) }
+            "{\"mark_in\":$at}"
+        }
+        "transport.markOut" => {
+            let p = decode_params<SeekParams>(params_json)?
+            let at = std.num.max(0i64, parse_at(s, p.at, s.playhead())?)
+            let si = s.seq_idx()
+            if s.project.sequences.len() > 0 { s.project.sequences[si].mark_out = .Some(at) }
+            "{\"mark_out\":$at}"
+        }
+        "edit.undo" => {
+            match s.undo() {
+                .Some(lbl) => "{\"undone\":${std.json.encode(lbl)}}"
+                .None => "{\"undone\":null}"
+            }
+        }
+        "edit.redo" => {
+            match s.redo() {
+                .Some(lbl) => "{\"redone\":${std.json.encode(lbl)}}"
+                .None => "{\"redone\":null}"
+            }
+        }
+        "export.frame" => {
+            let p = decode_params<ExportFrameParams>(params_json)?
+            let at = parse_at(s, p.at, s.playhead())?
+            let fb = film_render.render_frame(s.project, s.seq_idx(), at, p.width ?? 0u32, p.height ?? 0u32)
+            let bytes = film_io.write_frame_file(p.path, fb) catch {
+                film_io.IoError { detail } => fail EngineError { detail }
+            }
+            "{\"path\":${std.json.encode(p.path)},\"bytes\":$bytes}"
+        }
+        "export.audio" => {
+            let p = decode_params<PathParams>(params_json)?
+            let bytes = film_io.render_audio_wav(s.project, s.seq_idx(), p.path) catch {
+                film_io.IoError { detail } => fail EngineError { detail }
+            }
+            "{\"path\":${std.json.encode(p.path)},\"bytes\":$bytes}"
+        }
+        "export.edl" => {
+            let p = decode_params<OptPathParams>(params_json)?
+            let edl = film_io.export_edl(s.project, s.seq_idx()) catch {
+                film_io.IoError { detail } => fail EngineError { detail }
+            }
+            if p.path is .Some(out_path) {
+                let bytes = film_io.write_text_file(out_path, edl) catch {
+                    film_io.IoError { detail } => fail EngineError { detail }
+                }
+                return "{\"path\":${std.json.encode(out_path)},\"bytes\":$bytes}"
+            }
+            "{\"edl\":${std.json.encode(edl)}}"
+        }
+        "export.fcpxml" => {
+            let p = decode_params<OptPathParams>(params_json)?
+            let xml = film_io.export_fcpxml(s.project, s.seq_idx()) catch {
+                film_io.IoError { detail } => fail EngineError { detail }
+            }
+            if p.path is .Some(out_path) {
+                let bytes = film_io.write_text_file(out_path, xml) catch {
+                    film_io.IoError { detail } => fail EngineError { detail }
+                }
+                return "{\"path\":${std.json.encode(out_path)},\"bytes\":$bytes}"
+            }
+            "{\"fcpxml\":${std.json.encode(xml)}}"
+        }
+        "export.otio" => {
+            let p = decode_params<OptPathParams>(params_json)?
+            let otio = film_io.export_otio_json(s.project, s.seq_idx()) catch {
+                film_io.IoError { detail } => fail EngineError { detail }
+            }
+            if p.path is .Some(out_path) {
+                let bytes = film_io.write_text_file(out_path, otio) catch {
+                    film_io.IoError { detail } => fail EngineError { detail }
+                }
+                return "{\"path\":${std.json.encode(out_path)},\"bytes\":$bytes}"
+            }
+            otio
+        }
+        other => fail EngineError { detail: "unknown command: $other" }
+    }
+}
+
+/// Run a newline-delimited JSON command script (`{"id":"...","params":"{...}"}` or `# comment`).
+pub fn Session.run_script(mut s: Session, script: str) -> Vec<ScriptStepResult> needs { std.sys.Fs } {
+    let results: Vec<ScriptStepResult> = []
+    let lines = script.lines()
+    for i in 0..lines.len() {
+        let trimmed = lines[i].trim()
+        if trimmed.is_empty() || trimmed.starts_with("#") { continue }
+        let line_no = i + 1
+        let parsed = std.json.decode<ScriptLine>(trimmed) catch {
+            std.json.Bad { .. } => {
+                results.push(ScriptStepResult { line: line_no, id: "", ok: false, output: "malformed JSON line" })
+                break
+            }
+        }
+        let step_out = s.execute(parsed.id, parsed.params ?? "{}") catch {
+            EngineError { detail } => {
+                results.push(ScriptStepResult { line: line_no, id: parsed.id, ok: false, output: detail })
+                break
+            }
+        }
+        results.push(ScriptStepResult { line: line_no, id: parsed.id, ok: true, output: move step_out })
+    }
+    move results
+}

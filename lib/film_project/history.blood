@@ -1,0 +1,59 @@
+/// Snapshot-based Undo/Redo history stack (bounded to 100 entries).
+namespace film_project
+
+pub const MAX_HISTORY: u64 = 100
+
+/// One saved project state with a human-readable edit label.
+pub struct Snapshot {
+    pub label: str
+    pub project: Project
+}
+
+/// Undo/Redo history stack.
+pub struct History {
+    pub undo_stack: Vec<Snapshot> = []
+    pub redo_stack: Vec<Snapshot> = []
+}
+
+pub fn History.new() -> History { History {} }
+
+pub fn History.can_undo(h: History) -> bool { h.undo_stack.len() > 0 }
+
+pub fn History.can_redo(h: History) -> bool { h.redo_stack.len() > 0 }
+
+pub fn History.undo_label(h: History) -> str {
+    if h.undo_stack.len() == 0 { "" } else { h.undo_stack[h.undo_stack.len() - 1].label.clone() }
+}
+
+pub fn History.redo_label(h: History) -> str {
+    if h.redo_stack.len() == 0 { "" } else { h.redo_stack[h.redo_stack.len() - 1].label.clone() }
+}
+
+/// Record the state BEFORE applying a mutating edit; clears the redo stack.
+pub fn History.record(mut h: History, label: str, before: Project) {
+    h.redo_stack.clear()
+    h.undo_stack.push(Snapshot { label: label.clone(), project: before.clone() })
+    if h.undo_stack.len() > MAX_HISTORY {
+        let trimmed: Vec<Snapshot> = []
+        for i in 1..h.undo_stack.len() { trimmed.push(h.undo_stack[i].clone()) }
+        h.undo_stack = move trimmed
+    }
+}
+
+/// Undo the most recent edit, returning the restored project and edit label.
+pub fn History.undo(mut h: History, current: Project) -> Option<(Project, str)> {
+    let prev: Option<Snapshot> = try h.undo_stack.pop()
+    let .Some(snap) = prev else { return .None }
+    let label = snap.label.clone()
+    h.redo_stack.push(Snapshot { label: label.clone(), project: current.clone() })
+    .Some((snap.project, label))
+}
+
+/// Redo the most recently undone edit, returning the restored project and edit label.
+pub fn History.redo(mut h: History, current: Project) -> Option<(Project, str)> {
+    let next: Option<Snapshot> = try h.redo_stack.pop()
+    let .Some(snap) = next else { return .None }
+    let label = snap.label.clone()
+    h.undo_stack.push(Snapshot { label: label.clone(), project: current.clone() })
+    .Some((snap.project, label))
+}

@@ -1,0 +1,145 @@
+/// Editor session state, workspace tabs, and command metadata types.
+namespace film_engine
+
+/// Error returned when an engine command fails.
+pub struct EngineError {
+    pub detail: str
+}
+
+/// Active desktop workspace mode.
+@derive(Copy, Eq, std.Json)
+pub enum Workspace {
+    Edit
+    Color
+    Audio
+    Export
+}
+
+pub fn Workspace.label(w: Workspace) -> str {
+    match w {
+        .Edit => "Edit"
+        .Color => "Color"
+        .Audio => "Audio"
+        .Export => "Export"
+    }
+}
+
+/// Metadata describing one registered engine command.
+@derive(std.Json)
+pub struct CommandSpec {
+    pub id: str
+    pub category: str
+    pub summary: str
+    pub params: str
+}
+
+/// Result record for one step in a JSONL batch script (`hfilm run`).
+@derive(std.Json)
+pub struct ScriptStepResult {
+    pub line: u64
+    pub id: str
+    pub ok: bool
+    pub output: str
+}
+
+/// Live editing session owning the active project, undo/redo history, and selection.
+pub struct Session {
+    pub project: film_project.Project
+    pub history: film_project.History = film_project.History {}
+    pub selected_clip_id: Option<u64> = .None
+    pub workspace: Workspace = .Edit
+    pub project_path: str = ""
+    pub dirty: bool = false
+    pub last_message: str = ""
+}
+
+pub fn Session.new(name: str = "Untitled Film") -> Session {
+    Session { project: film_project.Project.new(name) }
+}
+
+pub fn Session.demo() -> Session {
+    let p = film_project.Project.demo()
+    let sel: Option<u64> = if p.sequences.len() > 0 && p.sequences[0].video_tracks.len() > 0 && p.sequences[0].video_tracks[0].clips.len() > 1 {
+        .Some(p.sequences[0].video_tracks[0].clips[1].id)
+    } else { .None }
+    Session { project: move p, selected_clip_id: sel }
+}
+
+/// Return active sequence index (clamped safely).
+pub fn Session.seq_idx(s: Session) -> u64 {
+    if s.project.sequences.len() == 0 { return 0 }
+    if s.project.active_sequence < s.project.sequences.len() { s.project.active_sequence } else { 0 }
+}
+
+/// Current playhead tick of the active sequence.
+pub fn Session.playhead(s: Session) -> i64 {
+    if s.project.sequences.len() == 0 { return 0 }
+    s.project.sequences[s.seq_idx()].playhead_tick
+}
+
+/// Current sequence settings.
+pub fn Session.settings(s: Session) -> film_project.SequenceSettings {
+    if s.project.sequences.len() == 0 { return film_project.SequenceSettings {} }
+    s.project.sequences[s.seq_idx()].settings
+}
+
+/// Record undo snapshot and mark session dirty.
+pub fn Session.begin_edit(mut s: Session, label: str) {
+    s.history.record(label, s.project)
+    s.dirty = true
+}
+
+/// Undo the last edit. Returns the label of the undone edit if any.
+pub fn Session.undo(mut s: Session) -> Option<str> {
+    let .Some((restored, label)) = s.history.undo(s.project) else { return .None }
+    s.project = move restored
+    s.dirty = true
+    s.last_message = "Undid: $label"
+    .Some(label)
+}
+
+/// Redo the last undone edit. Returns the label of the redone edit if any.
+pub fn Session.redo(mut s: Session) -> Option<str> {
+    let .Some((restored, label)) = s.history.redo(s.project) else { return .None }
+    s.project = move restored
+    s.dirty = true
+    s.last_message = "Redid: $label"
+    .Some(label)
+}
+
+/// List all commands supported by `Session.execute`.
+pub fn list_commands() -> Vec<CommandSpec> {
+    [
+        CommandSpec { id: "project.new", category: "project", summary: "Create a new empty project", params: "{\"name\"?:str,\"fps\"?:str,\"width\"?:u32,\"height\"?:u32}" }
+        CommandSpec { id: "project.demo", category: "project", summary: "Load the built-in multi-track demo sequence", params: "{}" }
+        CommandSpec { id: "project.info", category: "project", summary: "Inspect active project and sequence summary", params: "{}" }
+        CommandSpec { id: "project.open", category: "project", summary: "Open a .bfilm or .json project from disk", params: "{\"path\":str}" }
+        CommandSpec { id: "project.save", category: "project", summary: "Save the active project to .bfilm or .json", params: "{\"path\":str}" }
+        CommandSpec { id: "media.add", category: "media", summary: "Add a generator, title, image, or audio tone to the media bin", params: "{\"name\":str,\"kind\":str,\"seconds\"?:f64,\"path\"?:str,\"title\"?:str,\"subtitle\"?:str,\"tone_hz\"?:f64}" }
+        CommandSpec { id: "track.add", category: "track", summary: "Add a new Video or Audio track", params: "{\"kind\":\"video\"|\"audio\",\"name\":str}" }
+        CommandSpec { id: "track.set", category: "track", summary: "Configure track mute, solo, visibility, volume_db, or pan", params: "{\"track\":str,\"muted\"?:bool,\"solo\"?:bool,\"visible\"?:bool,\"volume_db\"?:f64,\"pan\"?:f64}" }
+        CommandSpec { id: "clip.add", category: "clip", summary: "Place a media item onto a track", params: "{\"track\":str,\"media_id\":u64,\"start\"?:str|f64,\"duration\"?:str|f64}" }
+        CommandSpec { id: "clip.split", category: "clip", summary: "Split (razor) a clip at a timecode or playhead", params: "{\"clip_id\"?:u64,\"at\"?:str}" }
+        CommandSpec { id: "clip.trim", category: "clip", summary: "Trim clip start and duration (optional ripple)", params: "{\"clip_id\":u64,\"start\":str,\"duration\":str,\"ripple\"?:bool}" }
+        CommandSpec { id: "clip.move", category: "clip", summary: "Move a clip to a new timeline position", params: "{\"clip_id\":u64,\"start\":str}" }
+        CommandSpec { id: "clip.remove", category: "clip", summary: "Remove a clip (with optional ripple delete)", params: "{\"clip_id\":u64,\"ripple\"?:bool}" }
+        CommandSpec { id: "clip.select", category: "clip", summary: "Select a clip by ID", params: "{\"clip_id\":u64}" }
+        CommandSpec { id: "transition.set", category: "clip", summary: "Set incoming or outgoing transition on a clip", params: "{\"clip_id\":u64,\"kind\":str,\"frames\"?:i64,\"side\"?:\"in\"|\"out\"}" }
+        CommandSpec { id: "color.grade", category: "color", summary: "Adjust color grading parameters on a clip", params: "{\"clip_id\":u64,\"exposure\"?:f64,\"contrast\"?:f64,\"saturation\"?:f64,\"temperature\"?:f64,\"tint\"?:f64,\"lift\"?:f64,\"gamma\"?:f64,\"gain\"?:f64}" }
+        CommandSpec { id: "color.preset", category: "color", summary: "Apply a creative color look preset to a clip", params: "{\"clip_id\":u64,\"preset\":str}" }
+        CommandSpec { id: "color.reset", category: "color", summary: "Reset a clip's color grade to neutral", params: "{\"clip_id\":u64}" }
+        CommandSpec { id: "keyframe.set", category: "animation", summary: "Add or update an opacity, scale, or volume keyframe", params: "{\"clip_id\":u64,\"param\":\"opacity\"|\"scale\"|\"volume_db\",\"at\":str,\"value\":f64}" }
+        CommandSpec { id: "marker.add", category: "timeline", summary: "Add a named colored marker at a timecode or playhead", params: "{\"name\":str,\"at\"?:str,\"color\"?:str,\"comment\"?:str}" }
+        CommandSpec { id: "transport.seek", category: "transport", summary: "Move the sequence playhead", params: "{\"at\":str}" }
+        CommandSpec { id: "transport.step", category: "transport", summary: "Step the playhead forward or backward by N frames", params: "{\"frames\":i64}" }
+        CommandSpec { id: "transport.markIn", category: "transport", summary: "Set sequence Mark In at timecode or playhead", params: "{\"at\"?:str}" }
+        CommandSpec { id: "transport.markOut", category: "transport", summary: "Set sequence Mark Out at timecode or playhead", params: "{\"at\"?:str}" }
+        CommandSpec { id: "edit.undo", category: "edit", summary: "Undo the most recent edit", params: "{}" }
+        CommandSpec { id: "edit.redo", category: "edit", summary: "Redo the most recently undone edit", params: "{}" }
+        CommandSpec { id: "export.frame", category: "export", summary: "Render a frame to PNG, JPEG, BMP, or FFV1", params: "{\"path\":str,\"at\"?:str,\"width\"?:u32,\"height\"?:u32}" }
+        CommandSpec { id: "export.audio", category: "export", summary: "Mix sequence audio to a 16-bit stereo WAV file", params: "{\"path\":str}" }
+        CommandSpec { id: "export.edl", category: "export", summary: "Export sequence as CMX 3600 EDL", params: "{\"path\"?:str}" }
+        CommandSpec { id: "export.fcpxml", category: "export", summary: "Export sequence as FCPXML 1.10", params: "{\"path\"?:str}" }
+        CommandSpec { id: "export.otio", category: "export", summary: "Export sequence as OpenTimelineIO JSON", params: "{\"path\"?:str}" }
+    ]
+}

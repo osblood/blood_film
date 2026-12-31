@@ -1,0 +1,14 @@
+Blood Film (blood_film / hfilm)
+Copyright (c) 2026 ThreeFold / Hero Engineering
+
+This repository is a Blood-language port and adaptation inspired by FilmCraft:
+
+  FilmCraft — Open-source non-linear video editor
+  https://github.com/storytold/filmcraft
+  https://getartcraft.com/apps/filmcraft
+  Copyright (c) 2026 ArtCraft Team and the FilmCraft contributors
+  Licensed under MIT OR Apache-2.0.
+
+Blood Film uses the Apache License, Version 2.0 (see LICENSE).
+Third-party UI icons (Lucide) are provided through PoraUI (poraui.theme) under
+their ISC/MIT licenses as attributed in the poraui repository.

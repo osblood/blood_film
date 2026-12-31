@@ -1,0 +1,228 @@
+/// Multi-track sequence compositor: evaluates video tracks, transitions, transforms, and grades.
+namespace film_render
+
+/// Render a clip's raw media source at `local_tick` (ticks from clip start) to `(width, height)`.
+priv fn render_media_source(
+    media: film_project.MediaItem, width: u32, height: u32, media_tick: i64
+) -> FrameBuffer needs { std.sys.Fs } {
+    let secs = film_time.ticks_to_seconds(media_tick)
+    match media.kind {
+        .ColorBars => generate_color_bars(width, height)
+        .Gradient => generate_gradient(width, height, media.primary_color, media.secondary_color, secs)
+        .Solid => generate_solid(width, height, media.primary_color)
+        .Checker => generate_checker(width, height, std.num.max(8u32, width / 40))
+        .Title => {
+            let t = if media.title_text.is_empty() { media.name.clone() } else { media.title_text.clone() }
+            generate_title_card(width, height, t, media.subtitle_text, media.primary_color, media.secondary_color)
+        }
+        .ImageFile => {
+            if !media.path.is_empty() {
+                let bytes: Option<Vec<u8>> = try std.sys.Fs.read(media.path)
+                if bytes is .Some(raw) {
+                    let decoded: Option<FrameBuffer> = try decode_still_resized(raw.view_of(), width, height)
+                    if decoded is .Some(fb) { return move fb }
+                }
+            }
+            // Offline/missing media placeholder matte.
+            generate_title_card(
+                width, height, "MEDIA OFFLINE", media.name,
+                film_project.ColorU8 { r: 120, g: 24, b: 28, a: 245 },
+                film_project.ColorU8 { r: 245, g: 196, b: 84, a: 255 }
+            )
+        }
+        .AudioTone | .AudioWav => FrameBuffer.clear_transparent(width, height)
+    }
+}
+
+/// Evaluate a single clip at `timeline_tick`, applying color grading and clip transitions.
+priv fn eval_clip(
+    project: film_project.Project, clip: film_project.Clip, width: u32, height: u32, timeline_tick: i64
+) -> (FrameBuffer, f64, film_project.TransitionKind, f64) needs { std.sys.Fs } {
+    let local_tick = timeline_tick - clip.start_tick
+    let media_tick = clip.source_in_tick + std.f64.round(local_tick.to_f64() * clip.speed).to_i64()
+    let fb = match project.find_media(clip.media_id) {
+        .Some(media) => render_media_source(media, width, height, media_tick)
+        .None => FrameBuffer.black(width, height)
+    }
+    apply_grade(mut fb, clip.grade)
+    let opacity = clip.transform.opacity_at(local_tick)
+
+    // Evaluate incoming transition progress [0, 1].
+    let trans_kind = film_project.TransitionKind.None
+    let trans_u: f64 = 1.0
+    if clip.transition_in.kind != .None && clip.transition_in.duration_ticks > 0 && local_tick < clip.transition_in.duration_ticks {
+        trans_kind = clip.transition_in.kind
+        trans_u = std.num.clamp(local_tick.to_f64() / clip.transition_in.duration_ticks.to_f64(), 0.0, 1.0)
+    } else if clip.transition_out.kind != .None && clip.transition_out.duration_ticks > 0 {
+        let rem = clip.duration_ticks - local_tick
+        if rem < clip.transition_out.duration_ticks {
+            let out_u = std.num.clamp(rem.to_f64() / clip.transition_out.duration_ticks.to_f64(), 0.0, 1.0)
+            match clip.transition_out.kind {
+                .DipToBlack | .FadeOut => opacity *= out_u
+                .DipToWhite => {
+                    blend_toward_white(mut fb, 1.0 - out_u)
+                }
+                _ => opacity *= out_u
+            }
+        }
+    }
+    (move fb, opacity, trans_kind, trans_u)
+}
+
+priv fn blend_toward_white(mut fb: FrameBuffer, amount: f64) {
+    let t = std.num.clamp(amount, 0.0, 1.0)
+    let inv = 1.0 - t
+    let n = fb.width.to_u64() * fb.height.to_u64()
+    for i in 0..n {
+        let di = i * 4
+        fb.rgba[di] = std.num.clamp(fb.rgba[di].to_f64() * inv + 255.0 * t, 0.0, 255.0).to_u8()
+        fb.rgba[di + 1] = std.num.clamp(fb.rgba[di + 1].to_f64() * inv + 255.0 * t, 0.0, 255.0).to_u8()
+        fb.rgba[di + 2] = std.num.clamp(fb.rgba[di + 2].to_f64() * inv + 255.0 * t, 0.0, 255.0).to_u8()
+    }
+}
+
+/// Composite `src` over `dst` with transform, opacity, and transition mask.
+priv fn composite_layer(
+    mut dst: FrameBuffer, src: FrameBuffer, tr: film_project.Transform, local_tick: i64,
+    opacity: f64, trans_kind: film_project.TransitionKind, trans_u: f64
+) {
+    if opacity <= 0.0001 { return }
+    let eff_op = match trans_kind {
+        .CrossDissolve | .FadeIn => opacity * trans_u
+        .DipToBlack => {
+            if trans_u < 0.5 {
+                // Fade destination to black in first half.
+                let k = 1.0 - trans_u * 2.0
+                scale_rgb(mut dst, k)
+                return
+            } else {
+                opacity * ((trans_u - 0.5) * 2.0)
+            }
+        }
+        .DipToWhite => {
+            if trans_u < 0.5 {
+                blend_toward_white(mut dst, trans_u * 2.0)
+                return
+            } else {
+                blend_toward_white(mut dst, 1.0)
+                opacity * ((trans_u - 0.5) * 2.0)
+            }
+        }
+        _ => opacity
+    }
+
+    let scale = tr.scale_at(local_tick)
+    let off_x = tr.pos_x_at(local_tick) * dst.width.to_f64()
+    let off_y = tr.pos_y_at(local_tick) * dst.height.to_f64()
+    let cx = dst.width.to_f64() * 0.5
+    let cy = dst.height.to_f64() * 0.5
+    let w = dst.width.to_u64()
+    let h = dst.height.to_u64()
+    let inv_scale = if scale > 0.001 { 1.0 / scale } else { 1.0 }
+    let identity_xform = std.f64.abs(scale - 1.0) < 0.0005 && std.f64.abs(off_x) < 0.25 && std.f64.abs(off_y) < 0.25
+
+    for y in 0..h {
+        let ny = y.to_f64() / std.num.max(1.0, (h - 1).to_f64())
+        for x in 0..w {
+            let nx = x.to_f64() / std.num.max(1.0, (w - 1).to_f64())
+            // Check directional wipe mask.
+            let visible = match trans_kind {
+                .WipeLeft => nx <= trans_u
+                .WipeRight => (1.0 - nx) <= trans_u
+                .WipeUp => ny <= trans_u
+                .WipeDown => (1.0 - ny) <= trans_u
+                _ => true
+            }
+            if !visible { continue }
+
+            let sx_i: i64 = if identity_xform {
+                x.to_i64()
+            } else {
+                std.f64.round((x.to_f64() - cx - off_x) * inv_scale + cx).to_i64()
+            }
+            let sy_i: i64 = if identity_xform {
+                y.to_i64()
+            } else {
+                std.f64.round((y.to_f64() - cy - off_y) * inv_scale + cy).to_i64()
+            }
+            if sx_i < 0 || sy_i < 0 || sx_i >= src.width.to_i64() || sy_i >= src.height.to_i64() { continue }
+            let si = (sy_i.to_u64() * src.width.to_u64() + sx_i.to_u64()) * 4
+            let sa = (src.rgba[si + 3].to_f64() / 255.0) * eff_op
+            if sa <= 0.001 { continue }
+            let di = (y * w + x) * 4
+            if sa >= 0.999 {
+                dst.rgba[di] = src.rgba[si]
+                dst.rgba[di + 1] = src.rgba[si + 1]
+                dst.rgba[di + 2] = src.rgba[si + 2]
+                dst.rgba[di + 3] = 255u8
+            } else {
+                let inv = 1.0 - sa
+                dst.rgba[di] = std.num.clamp(src.rgba[si].to_f64() * sa + dst.rgba[di].to_f64() * inv, 0.0, 255.0).to_u8()
+                dst.rgba[di + 1] = std.num.clamp(src.rgba[si + 1].to_f64() * sa + dst.rgba[di + 1].to_f64() * inv, 0.0, 255.0).to_u8()
+                dst.rgba[di + 2] = std.num.clamp(src.rgba[si + 2].to_f64() * sa + dst.rgba[di + 2].to_f64() * inv, 0.0, 255.0).to_u8()
+                dst.rgba[di + 3] = 255u8
+            }
+        }
+    }
+}
+
+priv fn scale_rgb(mut fb: FrameBuffer, factor: f64) {
+    let k = std.num.clamp(factor, 0.0, 1.0)
+    let n = fb.width.to_u64() * fb.height.to_u64()
+    for i in 0..n {
+        let di = i * 4
+        fb.rgba[di] = std.num.clamp(fb.rgba[di].to_f64() * k, 0.0, 255.0).to_u8()
+        fb.rgba[di + 1] = std.num.clamp(fb.rgba[di + 1].to_f64() * k, 0.0, 255.0).to_u8()
+        fb.rgba[di + 2] = std.num.clamp(fb.rgba[di + 2].to_f64() * k, 0.0, 255.0).to_u8()
+    }
+}
+
+/// Composite the active sequence at `tick` into a `FrameBuffer` of size `(width, height)`.
+///
+/// Pass `width == 0 || height == 0` to use the sequence's native resolution.
+pub fn render_frame(project: film_project.Project, seq_idx: u64, tick: i64, width: u32 = 0, height: u32 = 0) -> FrameBuffer needs { std.sys.Fs } {
+    if project.sequences.len() == 0 {
+        let w = if width > 0 { width } else { 320u32 }
+        let h = if height > 0 { height } else { 180u32 }
+        return FrameBuffer.black(w, h)
+    }
+    let si = if seq_idx < project.sequences.len() { seq_idx } else { 0 }
+    let seq = project.sequences[si].clone()
+    let w = if width > 0 { width } else { seq.settings.width }
+    let h = if height > 0 { height } else { seq.settings.height }
+    let canvas = FrameBuffer.black(w, h)
+
+    for tr in seq.video_tracks {
+        if !tr.visible { continue }
+        for idx in 0..tr.clips.len() {
+            let clip = tr.clips[idx].clone()
+            if !clip.enabled { continue }
+            if tick < clip.start_tick || tick >= clip.end_tick() { continue }
+            // If incoming CrossDissolve/Wipe has an adjacent previous clip, render previous underneath first!
+            let local_tick = tick - clip.start_tick
+            if clip.transition_in.kind != .None && clip.transition_in.duration_ticks > 0 && local_tick < clip.transition_in.duration_ticks && idx > 0 {
+                let prev = tr.clips[idx - 1].clone()
+                if prev.enabled && prev.end_tick() == clip.start_tick {
+                    let prev_local = prev.duration_ticks - 1
+                    let prev_media_tick = prev.source_in_tick + std.f64.round(prev_local.to_f64() * prev.speed).to_i64()
+                    let prev_fb = match project.find_media(prev.media_id) {
+                        .Some(m) => render_media_source(m, w, h, prev_media_tick)
+                        .None => FrameBuffer.black(w, h)
+                    }
+                    apply_grade(mut prev_fb, prev.grade)
+                    composite_layer(mut canvas, prev_fb, prev.transform, prev_local, prev.transform.opacity_at(prev_local), .None, 1.0)
+                }
+            }
+            let (clip_fb, opacity, trans_kind, trans_u) = eval_clip(project, clip, w, h, tick)
+            composite_layer(mut canvas, clip_fb, clip.transform, local_tick, opacity, trans_kind, trans_u)
+        }
+    }
+    move canvas
+}
+
+/// Hostless procedural-only frame render (no filesystem access needed; uses `MemFs` for still images).
+pub fn render_frame_procedural(project: film_project.Project, seq_idx: u64, tick: i64, width: u32, height: u32) -> FrameBuffer {
+    provide { std.sys.MemFs } {
+        render_frame(project, seq_idx, tick, width, height)
+    }
+}

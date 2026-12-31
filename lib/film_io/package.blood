@@ -1,0 +1,11 @@
+/// Project persistence (`.bfilm` ZIP/JSON), CMX 3600 EDL export/import, FCPXML 1.10 export,
+/// OpenTimelineIO JSON export, and still/WAV/sequence file I/O.
+Package {
+    name: "film_io"
+    deps: [
+        Dep { name: "film_time", source: .Path { path: "../film_time" } }
+        Dep { name: "film_project", source: .Path { path: "../film_project" } }
+        Dep { name: "film_render", source: .Path { path: "../film_render" } }
+        Dep { name: "zip", source: .Blood }
+    ]
+}

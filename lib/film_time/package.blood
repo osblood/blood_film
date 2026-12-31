@@ -1,0 +1,7 @@
+/// Exact integer-tick media time, rational frame rates, SMPTE timecode, snapping, and keyframes.
+Package {
+    name: "film_time"
+    deps: [
+        Dep { name: "timeline", source: .Blood }
+    ]
+}

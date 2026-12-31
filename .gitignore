@@ -1,0 +1,16 @@
+target/
+.blood/
+.hero/
+.lab-build.lock
+__pycache__/
+.DS_Store
+*.log
+
+# Shared libraries: `make libs` brings them from ../blood_lib and ../poraui.
+/lib/*
+# Our own libraries: lib.own names them.
+!/lib/film_time/
+!/lib/film_project/
+!/lib/film_render/
+!/lib/film_io/
+!/lib/film_engine/

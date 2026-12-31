@@ -1,0 +1,134 @@
+/// Multi-track stereo audio mixer and WAV exporter built on Blood's `audio` package.
+namespace film_render
+
+/// Stereo peak & RMS metering result for an audio mix.
+@derive(Copy)
+pub struct AudioMeters {
+    pub peak_l: f32 = 0.0
+    pub peak_r: f32 = 0.0
+    pub rms_l: f32 = 0.0
+    pub rms_r: f32 = 0.0
+    pub peak_db: f32 = -60.0
+}
+
+/// Mix all active audio tracks over `[start_tick, start_tick + duration_ticks)` into a stereo `audio.Buffer`.
+pub fn mix_audio(project: film_project.Project, seq_idx: u64, start_tick: i64, duration_ticks: i64) -> audio.Buffer needs { std.sys.Fs } {
+    if project.sequences.len() == 0 || duration_ticks <= 0 {
+        return audio.Buffer.silent(48000u32, 0)
+    }
+    let si = if seq_idx < project.sequences.len() { seq_idx } else { 0 }
+    let seq = project.sequences[si].clone()
+    let sr = if seq.settings.sample_rate > 0 { seq.settings.sample_rate } else { 48000u32 }
+    let frame_count = std.num.max(0i64, film_time.ticks_to_samples(duration_ticks, sr)).to_u64()
+    let out = audio.Buffer.silent(sr, frame_count)
+    if frame_count == 0 { return move out }
+
+    let any_solo = false
+    for tr in seq.audio_tracks {
+        if tr.solo { any_solo = true }
+    }
+
+    let two_pi = 6.283185307179586
+    for tr in seq.audio_tracks {
+        if tr.muted { continue }
+        if any_solo && !tr.solo { continue }
+        let track_gain = audio.db_to_lin(tr.volume_db.to_f32())
+        let (tr_l, tr_r) = audio.equal_power_pan(std.num.clamp(tr.pan, -1.0, 1.0).to_f32())
+
+        for clip in tr.clips {
+            if !clip.enabled || clip.audio.muted { continue }
+            let clip_end = clip.end_tick()
+            let mix_end = start_tick + duration_ticks
+            if clip_end <= start_tick || clip.start_tick >= mix_end { continue }
+            let .Some(media) = project.find_media(clip.media_id) else { continue }
+
+            // Optionally decode WAV source once per clip.
+            let wav_buf: Option<audio.Buffer> = if media.kind == .AudioWav && !media.path.is_empty() {
+                let raw: Option<Vec<u8>> = try std.sys.Fs.read(media.path)
+                if raw is .Some(b) { try audio.decode_wav(b.view_of()) } else { .None }
+            } else { .None }
+
+            let seg_start = std.num.max(start_tick, clip.start_tick)
+            let seg_end = std.num.min(mix_end, clip_end)
+            let i0 = std.num.max(0i64, film_time.ticks_to_samples(seg_start - start_tick, sr)).to_u64()
+            let i1 = std.num.min(frame_count, std.num.max(0i64, film_time.ticks_to_samples(seg_end - start_tick, sr)).to_u64())
+            let (clip_pan_l, clip_pan_r) = audio.equal_power_pan(std.num.clamp(clip.audio.pan, -1.0, 1.0).to_f32())
+            let freq = if media.tone_hz > 20.0 { media.tone_hz } else { 440.0 }
+
+            for f in i0..i1 {
+                let sample_tick = start_tick + film_time.ticks_from_samples(f.to_i64(), sr)
+                let local_tick = sample_tick - clip.start_tick
+                let clip_gain = audio.db_to_lin(clip.audio.volume_db_at(local_tick).to_f32())
+                // Smooth 10 ms anti-click edge fades.
+                let edge_fade: f32 = 1.0
+                let fade_ticks = film_time.TICKS_PER_SECOND / 100
+                if local_tick < fade_ticks {
+                    edge_fade = (local_tick.to_f64() / fade_ticks.to_f64()).to_f32()
+                } else if clip.duration_ticks - local_tick < fade_ticks {
+                    edge_fade = ((clip.duration_ticks - local_tick).to_f64() / fade_ticks.to_f64()).to_f32()
+                }
+                let gain_l = track_gain * clip_gain * tr_l * clip_pan_l * edge_fade
+                let gain_r = track_gain * clip_gain * tr_r * clip_pan_r * edge_fade
+
+                let sl: f32 = 0.0
+                let sr_val: f32 = 0.0
+                if wav_buf is .Some(wb) && wb.frames() > 0 {
+                    let media_t = clip.source_in_tick + std.f64.round(local_tick.to_f64() * clip.speed).to_i64()
+                    let src_idx = std.num.max(0i64, film_time.ticks_to_samples(media_t, wb.sample_rate)).to_u64()
+                    if src_idx < wb.frames() {
+                        sl = wb.samples[src_idx * 2]
+                        sr_val = wb.samples[src_idx * 2 + 1]
+                    }
+                } else {
+                    let t_sec = film_time.ticks_to_seconds(clip.source_in_tick + local_tick)
+                    let base = std.f64.sin(two_pi * freq * t_sec) * 0.55
+                        + std.f64.sin(two_pi * (freq * 1.5) * t_sec) * 0.25
+                    sl = base.to_f32()
+                    sr_val = base.to_f32()
+                }
+                out.samples[f * 2] += sl * gain_l
+                out.samples[f * 2 + 1] += sr_val * gain_r
+            }
+        }
+    }
+
+    // Soft-clip master limiter via `audio.tanh7` to prevent harsh digital clipping.
+    for i in 0..out.samples.len() {
+        out.samples[i] = audio.tanh7(out.samples[i])
+    }
+    move out
+}
+
+/// Measure peak and RMS levels of an `audio.Buffer`.
+pub fn measure_audio(buf: audio.Buffer) -> AudioMeters {
+    let frames = buf.frames()
+    if frames == 0 { return AudioMeters {} }
+    let pl: f32 = 0.0
+    let pr: f32 = 0.0
+    let sum_l: f64 = 0.0
+    let sum_r: f64 = 0.0
+    for f in 0..frames {
+        let l = std.f32.abs(buf.samples[f * 2])
+        let r = std.f32.abs(buf.samples[f * 2 + 1])
+        if l > pl { pl = l }
+        if r > pr { pr = r }
+        sum_l += (l * l).to_f64()
+        sum_r += (r * r).to_f64()
+    }
+    let peak = std.f32.max(pl, pr)
+    let peak_db = if peak > 0.0001 { audio.lin_to_db(peak.to_f64()) } else { -60.0 }
+    AudioMeters {
+        peak_l: std.f32.clamp(pl, 0.0, 1.0)
+        peak_r: std.f32.clamp(pr, 0.0, 1.0)
+        rms_l: std.f32.clamp(std.f64.sqrt(sum_l / frames.to_f64()).to_f32(), 0.0, 1.0)
+        rms_r: std.f32.clamp(std.f64.sqrt(sum_r / frames.to_f64()).to_f32(), 0.0, 1.0)
+        peak_db
+    }
+}
+
+/// Encode an `audio.Buffer` as 16-bit PCM WAV bytes.
+pub fn encode_wav(buf: audio.Buffer) -> Vec<u8> fails { RenderError } {
+    audio.encode_wav_i16(buf) catch {
+        audio.Error { detail } => fail RenderError { detail }
+    }
+}

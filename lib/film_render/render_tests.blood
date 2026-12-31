@@ -1,0 +1,75 @@
+namespace film_render
+
+test "SMPTE color bars and PNG/JPEG/BMP/FFV1 round-trips" {
+    let fb = generate_color_bars(160, 90)
+    assert fb.width == 160 && fb.height == 90
+    // Top-left bar is 75% white (191, 191, 191); top-right bar is blue (0, 0, 191).
+    let p0 = fb.pixel_at(4, 4)
+    assert p0[0] == 191u8 && p0[1] == 191u8 && p0[2] == 191u8
+    let p6 = fb.pixel_at(155, 4)
+    assert p6[0] == 0u8 && p6[1] == 0u8 && p6[2] == 191u8
+
+    let png = encode_png(fb)?
+    assert png.len() > 64 && png[0] == 137u8 && png[1] == 80u8
+    let jpg = encode_jpeg(fb, 88)?
+    assert jpg.len() > 64 && jpg[0] == 255u8 && jpg[1] == 216u8
+    let bmp = encode_bmp(fb)?
+    assert bmp.len() > 64 && bmp[0] == 66u8 && bmp[1] == 77u8
+
+    // Lossless FFV1 frame round-trip must be bit-exact!
+    let pkt = encode_ffv1_frame(fb)?
+    assert pkt.packet.len() > 16
+    let back = decode_ffv1_frame(pkt)?
+    assert back.width == 160 && back.height == 90
+    assert back.pixel_at(4, 4) == p0
+    assert back.pixel_at(155, 4) == p6
+}
+
+test "color grading exposure, noir monochrome, and .cube LUT modify pixels accurately" {
+    let base = generate_solid(32, 32, film_project.ColorU8 { r: 160, g: 80, b: 40, a: 255 })
+    let brighter = generate_solid(32, 32, film_project.ColorU8 { r: 160, g: 80, b: 40, a: 255 })
+    let g_exp = film_project.ColorGrade { exposure: 1.0 }
+    apply_grade(mut brighter, g_exp)
+    assert brighter.pixel_at(0, 0)[0] > base.pixel_at(0, 0)[0]
+
+    let mono = generate_solid(32, 32, film_project.ColorU8 { r: 220, g: 60, b: 30, a: 255 })
+    apply_grade(mut mono, film_project.ColorGrade.from_preset(.NoirMono))
+    let mp = mono.pixel_at(0, 0)
+    // Desaturated monochrome keeps R == G == B (within rounding of 1).
+    assert std.num.max(mp[0], mp[2]) - std.num.min(mp[0], mp[2]) <= 2u8
+
+    // Minimal 2x2x2 identity-inverted .cube LUT flips channels.
+    let inv_lut = "LUT_3D_SIZE 2\n1 1 1\n0 1 1\n1 0 1\n0 0 1\n1 1 0\n0 1 0\n1 0 0\n0 0 0\n"
+    let inverted = generate_solid(8, 8, film_project.ColorU8 { r: 0, g: 0, b: 0, a: 255 })
+    apply_grade(mut inverted, film_project.ColorGrade { lut_cube: inv_lut, lut_intensity: 1.0 })
+    assert inverted.pixel_at(0, 0)[0] > 240u8
+}
+
+test "compositor renders demo sequence with transitions, title overlay, and scopes" {
+    let p = film_project.Project.demo()
+    let sec = film_time.TICKS_PER_SECOND
+    let f_bars = render_frame_procedural(p, 0, sec / 2, 160, 90)
+    let f_title = render_frame_procedural(p, 0, sec * 3, 160, 90)
+    assert f_bars.pixel_at(4, 4) != f_title.pixel_at(4, 4)
+
+    let scopes = compute_scopes(f_title)
+    assert scopes.columns.len() == 64
+    assert scopes.peak_luma > 0.2
+}
+
+test "audio mixer produces non-silent stereo WAV and respects mute/solo" {
+    provide { std.sys.MemFs } {
+        let p = film_project.Project.demo()
+        let buf = mix_audio(p, 0, film_time.TICKS_PER_SECOND, film_time.TICKS_PER_SECOND / 4)
+        assert buf.frames() == 12000
+        let m = measure_audio(buf)
+        assert m.peak_l > 0.05 && m.peak_r > 0.05
+        let wav = encode_wav(buf)?
+        assert wav.len() > 44 && wav[0] == 82u8 && wav[1] == 73u8 // "RIFF"
+
+        // Muting all audio tracks produces silence.
+        for i in 0..p.sequences[0].audio_tracks.len() { p.sequences[0].audio_tracks[i].muted = true }
+        let silent = mix_audio(p, 0, film_time.TICKS_PER_SECOND, film_time.TICKS_PER_SECOND / 10)
+        assert measure_audio(silent).peak_l < 0.0001
+    }
+}

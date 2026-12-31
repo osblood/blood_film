@@ -1,0 +1,105 @@
+/// SMPTE timecode formatting and parsing (Non-Drop-Frame `HH:MM:SS:FF` and Drop-Frame `HH:MM:SS;FF`).
+namespace film_time
+
+/// Decomposed SMPTE timecode fields.
+@derive(Copy, Eq)
+pub struct TimecodeFields {
+    pub negative: bool = false
+    pub hours: u64 = 0
+    pub minutes: u64 = 0
+    pub seconds: u64 = 0
+    pub frames: u64 = 0
+    pub drop_frame: bool = false
+}
+
+priv fn pad2(n: u64) -> str {
+    if n < 10 { "0$n" } else { "$n" }
+}
+
+/// Convert a frame count into SMPTE fields using standard non-drop or 29.97/59.94 drop-frame counting.
+pub fn frames_to_fields(frame_count: i64, rate: FrameRate, drop_frame: bool) -> TimecodeFields {
+    let negative = frame_count < 0
+    let abs_f: u64 = if negative { (-frame_count).to_u64() } else { frame_count.to_u64() }
+    let base = rate.timecode_base()
+    let df = drop_frame && rate.supports_drop_frame()
+    let display_f = abs_f
+    if df {
+        let drop: u64 = if base >= 50 { 4 } else { 2 }
+        let frames_per_min = base * 60 - drop
+        let frames_per_10min = base * 600 - drop * 9
+        let d = abs_f / frames_per_10min
+        let m = abs_f % frames_per_10min
+        let extra_mins: u64 = if m < drop { 0 } else { (m - drop) / frames_per_min }
+        display_f = abs_f + drop * 9 * d + drop * extra_mins
+    }
+    let frames = display_f % base
+    let total_secs = display_f / base
+    let seconds = total_secs % 60
+    let total_mins = total_secs / 60
+    let minutes = total_mins % 60
+    let hours = total_mins / 60
+    TimecodeFields { negative, hours, minutes, seconds, frames, drop_frame: df }
+}
+
+/// Convert SMPTE fields back into an integer frame count.
+pub fn fields_to_frames(f: TimecodeFields, rate: FrameRate) -> i64 {
+    let base = rate.timecode_base()
+    let df = f.drop_frame && rate.supports_drop_frame()
+    let total_mins = f.hours * 60 + f.minutes
+    let raw = (total_mins * 60 + f.seconds) * base + f.frames
+    let count: u64 = if df {
+        let drop: u64 = if base >= 50 { 4 } else { 2 }
+        let dropped = drop * (total_mins - total_mins / 10)
+        if raw >= dropped { raw - dropped } else { 0 }
+    } else {
+        raw
+    }
+    if f.negative { -(count.to_i64()) } else { count.to_i64() }
+}
+
+/// Format a tick position as SMPTE timecode (`HH:MM:SS:FF` or `HH:MM:SS;FF`).
+pub fn format_timecode(tick: i64, rate: FrameRate, drop_frame: bool) -> str {
+    let f = frames_to_fields(rate.frame_round(tick), rate, drop_frame)
+    let sep = if f.drop_frame { ";" } else { ":" }
+    let sign = if f.negative { "-" } else { "" }
+    "$sign${pad2(f.hours)}:${pad2(f.minutes)}:${pad2(f.seconds)}$sep${pad2(f.frames)}"
+}
+
+/// Parse a SMPTE timecode string (`HH:MM:SS:FF` or `HH:MM:SS;FF`) into exact ticks.
+pub fn parse_timecode(text: str, rate: FrameRate) -> i64 fails { TimeError } {
+    let trimmed = text.trim()
+    if trimmed.is_empty() { fail TimeError { detail: "empty timecode" } }
+    let negative = trimmed.starts_with("-")
+    let body = if negative { trimmed[1..trimmed.len()].clone() } else { trimmed.clone() }
+    let drop_frame = body.contains(";")
+    let normalized = body.replace(";", ":")
+    let parts = normalized.split(":")
+    if parts.len() != 4 {
+        fail TimeError { detail: "timecode must have 4 fields HH:MM:SS:FF, got: $text" }
+    }
+    let hours = std.num.parse_u64(parts[0]) catch { _ => fail TimeError { detail: "invalid hours in $text" } }
+    let minutes = std.num.parse_u64(parts[1]) catch { _ => fail TimeError { detail: "invalid minutes in $text" } }
+    let seconds = std.num.parse_u64(parts[2]) catch { _ => fail TimeError { detail: "invalid seconds in $text" } }
+    let frames = std.num.parse_u64(parts[3]) catch { _ => fail TimeError { detail: "invalid frames in $text" } }
+    let base = rate.timecode_base()
+    if minutes >= 60 || seconds >= 60 || frames >= base {
+        fail TimeError { detail: "timecode field out of range in $text" }
+    }
+    let f = TimecodeFields { negative, hours, minutes, seconds, frames, drop_frame }
+    rate.tick_of(fields_to_frames(f, rate))
+}
+
+/// Parse a flexible time argument: SMPTE timecode (`00:00:02:12`), frame (`48f`), or seconds (`2.5`).
+pub fn parse_time_arg(text: str, rate: FrameRate) -> i64 fails { TimeError } {
+    let t = text.trim()
+    if t.contains(":") || t.contains(";") {
+        return parse_timecode(t, rate)?
+    }
+    if t.ends_with("f") && t.len() > 1 {
+        let num_str = t[0..t.len() - 1]
+        let frame = std.num.parse_i64(num_str) catch { _ => fail TimeError { detail: "invalid frame number: $text" } }
+        return rate.tick_of(frame)
+    }
+    let secs = std.num.parse_f64(t) catch { _ => fail TimeError { detail: "invalid time value: $text" } }
+    ticks_from_seconds(secs)
+}

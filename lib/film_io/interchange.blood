@@ -1,0 +1,89 @@
+/// FCPXML 1.10 and OpenTimelineIO (OTIO) JSON timeline exporters.
+namespace film_io
+
+priv fn xml_escape(s: str) -> str {
+    let out = s.replace("&", "&amp;")
+    out = out.replace("<", "&lt;")
+    out = out.replace(">", "&gt;")
+    out = out.replace("\"", "&quot;")
+    move out
+}
+
+priv fn rational_sec(ticks: i64, fps: film_time.FrameRate) -> str {
+    let frames = fps.frame_round(ticks)
+    if frames == 0 { return "0s" }
+    let num = frames * fps.den.to_i64()
+    "${num}/${fps.num}s"
+}
+
+/// Export a sequence as Final Cut Pro XML (FCPXML 1.10).
+pub fn export_fcpxml(project: film_project.Project, seq_idx: u64) -> str fails { IoError } {
+    if project.sequences.len() == 0 { fail IoError { detail: "project has no sequences" } }
+    let si = if seq_idx < project.sequences.len() { seq_idx } else { 0 }
+    let seq = project.sequences[si].clone()
+    let fps = seq.settings.fps
+    let out = ""
+    out.push("<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n")
+    out.push("<!DOCTYPE fcpxml>\n")
+    out.push("<fcpxml version=\"1.10\">\n")
+    out.push("  <resources>\n")
+    out.push("    <format id=\"r1\" name=\"FFVideoFormat${seq.settings.height}p\" frameDuration=\"${fps.den}/${fps.num}s\" width=\"${seq.settings.width}\" height=\"${seq.settings.height}\"/>\n")
+    for m in project.media {
+        let src = if m.path.is_empty() { "file:///virtual/${xml_escape(m.reel)}" } else { "file://${xml_escape(m.path)}" }
+        out.push("    <asset id=\"r_m${m.id}\" name=\"${xml_escape(m.name)}\" duration=\"${rational_sec(m.duration_ticks, fps)}\" hasVideo=\"${if m.kind.is_audio() { "0" } else { "1" }}\" hasAudio=\"${if m.kind.is_audio() { "1" } else { "0" }}\">\n")
+        out.push("      <media-rep kind=\"original-media\" src=\"$src\"/>\n")
+        out.push("    </asset>\n")
+    }
+    out.push("  </resources>\n")
+    out.push("  <library>\n")
+    out.push("    <event name=\"${xml_escape(project.name)}\">\n")
+    out.push("      <project name=\"${xml_escape(seq.name)}\">\n")
+    out.push("        <sequence format=\"r1\" duration=\"${rational_sec(seq.duration_ticks(), fps)}\" tcStart=\"0s\" tcFormat=\"${if seq.settings.drop_frame { "DF" } else { "NDF" }}\">\n")
+    out.push("          <spine>\n")
+    if seq.video_tracks.len() > 0 {
+        for clip in seq.video_tracks[0].clips {
+            out.push("            <asset-clip ref=\"r_m${clip.media_id}\" name=\"${xml_escape(clip.name)}\" offset=\"${rational_sec(clip.start_tick, fps)}\" start=\"${rational_sec(clip.source_in_tick, fps)}\" duration=\"${rational_sec(clip.duration_ticks, fps)}\"/>\n")
+        }
+    }
+    out.push("          </spine>\n")
+    for mk in seq.markers {
+        out.push("          <marker start=\"${rational_sec(mk.tick, fps)}\" duration=\"${fps.den}/${fps.num}s\" value=\"${xml_escape(mk.name)}\"/>\n")
+    }
+    out.push("        </sequence>\n")
+    out.push("      </project>\n")
+    out.push("    </event>\n")
+    out.push("  </library>\n")
+    out.push("</fcpxml>\n")
+    move out
+}
+
+/// Export a sequence as OpenTimelineIO (`Timeline.1`) JSON.
+pub fn export_otio_json(project: film_project.Project, seq_idx: u64) -> str fails { IoError } {
+    if project.sequences.len() == 0 { fail IoError { detail: "project has no sequences" } }
+    let si = if seq_idx < project.sequences.len() { seq_idx } else { 0 }
+    let seq = project.sequences[si].clone()
+    let fps = seq.settings.fps
+    let rate = fps.to_f64()
+
+    let out = ""
+    out.push("{\n  \"OTIO_SCHEMA\": \"Timeline.1\",\n")
+    out.push("  \"name\": ${std.json.encode(seq.name)},\n")
+    out.push("  \"tracks\": {\n    \"OTIO_SCHEMA\": \"Stack.1\",\n    \"name\": \"tracks\",\n    \"children\": [\n")
+    let all_tracks: Vec<film_project.Track> = []
+    for tr in seq.video_tracks { all_tracks.push(tr.clone()) }
+    for tr in seq.audio_tracks { all_tracks.push(tr.clone()) }
+    for ti in 0..all_tracks.len() {
+        let tr = all_tracks[ti].clone()
+        let kind_s = if tr.kind == .Video { "Video" } else { "Audio" }
+        out.push("      {\n        \"OTIO_SCHEMA\": \"Track.1\",\n        \"name\": ${std.json.encode(tr.name)},\n        \"kind\": \"$kind_s\",\n        \"children\": [\n")
+        for ci in 0..tr.clips.len() {
+            let c = tr.clips[ci].clone()
+            let sf = fps.frame_round(c.source_in_tick)
+            let df_frames = fps.frame_round(c.duration_ticks)
+            out.push("          {\n            \"OTIO_SCHEMA\": \"Clip.2\",\n            \"name\": ${std.json.encode(c.name)},\n            \"source_range\": {\n              \"OTIO_SCHEMA\": \"TimeRange.1\",\n              \"start_time\": {\"OTIO_SCHEMA\": \"RationalTime.1\", \"value\": $sf, \"rate\": $rate},\n              \"duration\": {\"OTIO_SCHEMA\": \"RationalTime.1\", \"value\": $df_frames, \"rate\": $rate}\n            }\n          }${if ci + 1 < tr.clips.len() { "," } else { "" }}\n")
+        }
+        out.push("        ]\n      }${if ti + 1 < all_tracks.len() { "," } else { "" }}\n")
+    }
+    out.push("    ]\n  }\n}\n")
+    move out
+}

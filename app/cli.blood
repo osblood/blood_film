@@ -1,0 +1,342 @@
+/// Headless CLI subcommands for `hfilm` (`info`, `new`, `frame`, `render`, `edl`, `fcpxml`, `otio`, `exec`, `run`, `commands`).
+namespace hfilm
+
+pub const VERSION: str = "0.1.0"
+
+pub const CLI_HELP: str = "
+Subcommands (headless CLI):
+  new <out.bfilm> [--name NAME] [--fps 24|25|29.97|30|60] [--width W] [--height H] [--demo]
+                       create a new .bfilm project (or seed with --demo)
+  info [--project PATH | --demo] [--json]
+                       print project, sequence, track, and clip summary
+  frame [--project PATH | --demo] --at <TC|SEC|FRAME> --out <file.png|jpg|bmp|ffv1> [--width W] [--height H]
+                       render a single composited Program frame to PNG, JPEG, BMP, or FFV1
+  render [--project PATH | --demo] --out <dir_or_wav> [--format png-seq|wav] [--max-frames N] [--width W] [--height H]
+                       render a PNG image sequence or stereo 16-bit WAV audio mix
+  edl [--project PATH | --demo] [--out file.edl] [--import file.edl --save-as out.bfilm]
+                       export CMX 3600 EDL or import an EDL into a .bfilm project
+  fcpxml [--project PATH | --demo] [--out file.fcpxml]
+                       export sequence as FCPXML 1.10
+  otio [--project PATH | --demo] [--out file.otio]
+                       export sequence as OpenTimelineIO JSON
+  exec [--project PATH | --demo] <cmd_id> [json_params] [--save-as out.bfilm]
+                       execute one engine command and print its JSON result
+  run [--project PATH | --demo] <script.jsonl> [--save-as out.bfilm]
+                       run a JSONL command script in order
+  commands [filter] [--json]
+                       list all registered engine commands
+"
+
+priv fn opt_val(args: Vec<str>, flag: str) -> Option<str> {
+    for i in 0..args.len() {
+        if args[i] == flag && i + 1 < args.len() { return .Some(args[i + 1].clone()) }
+    }
+    .None
+}
+
+priv fn load_cli_session(args: Vec<str>) -> film_engine.Session needs { std.sys.Fs } fails { film_engine.EngineError } {
+    if opt_val(args, "--project") is .Some(path) {
+        let s = film_engine.Session.new()
+        let _ = s.execute("project.open", "{\"path\":${std.json.encode(path)}}")?
+        return move s
+    }
+    if args.contains("--demo") {
+        return film_engine.Session.demo()
+    }
+    film_engine.Session.demo()
+}
+
+priv fn maybe_save(mut s: film_engine.Session, args: Vec<str>) -> () needs { std.sys.Fs } fails { film_engine.EngineError } {
+    if opt_val(args, "--save-as") is .Some(out_p) {
+        let _ = s.execute("project.save", "{\"path\":${std.json.encode(out_p)}}")?
+    } else if args.contains("--save") && opt_val(args, "--project") is .Some(orig) {
+        let _ = s.execute("project.save", "{\"path\":${std.json.encode(orig)}}")?
+    }
+}
+
+priv fn out_line(s: str) needs { std.sys.Stdio } {
+    let _ = std.sys.Stdio.write_out("$s\n") ?? ()
+}
+
+/// Dispatch CLI subcommands. Returns `Some(exit_code)` when handled, or `None` to fall through to window/capture.
+pub fn try_cli(args: Vec<str>) -> Option<u8> needs { std.sys.Fs, std.sys.Stdio } {
+    if args.len() == 0 { return .None }
+    match args[0] {
+        "new" => .Some(cli_new(args))
+        "info" => .Some(cli_info(args))
+        "frame" => .Some(cli_frame(args))
+        "render" => .Some(cli_render(args))
+        "edl" => .Some(cli_edl(args))
+        "fcpxml" => .Some(cli_fcpxml(args))
+        "otio" => .Some(cli_otio(args))
+        "exec" => .Some(cli_exec(args))
+        "run" => .Some(cli_run(args))
+        "commands" => .Some(cli_commands(args))
+        _ => .None
+    }
+}
+
+priv fn cli_new(args: Vec<str>) -> u8 needs { std.sys.Fs, std.sys.Stdio } {
+    let out_path = if args.len() >= 2 && !args[1].starts_with("-") { args[1].clone() } else { opt_val(args, "--out") ?? "" }
+    if out_path.is_empty() {
+        std.sys.Stdio.eprintln("usage: hfilm new <out.bfilm> [--name NAME] [--fps 24] [--width 1280] [--height 720] [--demo]")
+        return 2
+    }
+    let project = if args.contains("--demo") {
+        let p = film_project.Project.demo()
+        if opt_val(args, "--name") is .Some(n) { p.name = n }
+        move p
+    } else {
+        let fps = if opt_val(args, "--fps") is .Some(f) {
+            film_time.FrameRate.parse(f) catch {
+                film_time.TimeError { detail } => { std.sys.Stdio.eprintln(detail); return 2 }
+            }
+        } else { film_time.FPS_24 }
+        let width: u32 = if opt_val(args, "--width") is .Some(w) {
+            (std.num.parse_u64(w) ?? 1280u64).to_u32()
+        } else { 1280u32 }
+        let height: u32 = if opt_val(args, "--height") is .Some(h) {
+            (std.num.parse_u64(h) ?? 720u64).to_u32()
+        } else { 720u32 }
+        let name = opt_val(args, "--name") ?? "Untitled Film"
+        film_project.Project.new(name, film_project.SequenceSettings { width, height, fps, drop_frame: fps.supports_drop_frame() })
+    }
+    film_io.save_project_file(out_path, project) catch {
+        film_io.IoError { detail } => { std.sys.Stdio.eprintln("hfilm new: $detail"); return 1 }
+    }
+    out_line("Created $out_path (${project.name}, ${project.sequences[0].settings.width}x${project.sequences[0].settings.height} @ ${project.sequences[0].settings.fps.label()})")
+    0
+}
+
+priv fn cli_info(args: Vec<str>) -> u8 needs { std.sys.Fs, std.sys.Stdio } {
+    let s = load_cli_session(args) catch {
+        film_engine.EngineError { detail } => { std.sys.Stdio.eprintln("hfilm info: $detail"); return 1 }
+    }
+    let info = s.info()
+    if args.contains("--json") {
+        let raw = std.json.encode(info)
+        out_line(std.json.format_pretty(raw) ?? raw)
+        return 0
+    }
+    out_line("Project:   ${info.name}")
+    out_line("Sequence:  ${info.sequence_name} (${info.width}x${info.height} @ ${info.fps})")
+    out_line("Duration:  ${info.duration_tc}   Playhead: ${info.playhead_tc}")
+    out_line("Tracks:    ${info.video_tracks} video, ${info.audio_tracks} audio")
+    out_line("Contents:  ${info.media_count} media items, ${info.clip_count} clips, ${info.marker_count} markers")
+    0
+}
+
+priv fn cli_frame(args: Vec<str>) -> u8 needs { std.sys.Fs, std.sys.Stdio } {
+    let out_path = opt_val(args, "--out") ?? "frame.png"
+    let at_str = opt_val(args, "--at") ?? "00:00:00:00"
+    let w: u32 = if opt_val(args, "--width") is .Some(v) { (std.num.parse_u64(v) ?? 0u64).to_u32() } else { 0u32 }
+    let h: u32 = if opt_val(args, "--height") is .Some(v) { (std.num.parse_u64(v) ?? 0u64).to_u32() } else { 0u32 }
+    let s = load_cli_session(args) catch {
+        film_engine.EngineError { detail } => { std.sys.Stdio.eprintln("hfilm frame: $detail"); return 1 }
+    }
+    let tick = film_time.parse_time_arg(at_str, s.settings().fps) catch {
+        film_time.TimeError { detail } => { std.sys.Stdio.eprintln("hfilm frame: $detail"); return 2 }
+    }
+    let fb = film_render.render_frame(s.project, s.seq_idx(), tick, w, h)
+    let bytes = film_io.write_frame_file(out_path, fb) catch {
+        film_io.IoError { detail } => { std.sys.Stdio.eprintln("hfilm frame: $detail"); return 1 }
+    }
+    out_line("Rendered ${fb.width}x${fb.height} @ ${film_time.format_timecode(tick, s.settings().fps, s.settings().drop_frame)} -> $out_path ($bytes bytes)")
+    0
+}
+
+priv fn cli_render(args: Vec<str>) -> u8 needs { std.sys.Fs, std.sys.Stdio } {
+    let out_path = opt_val(args, "--out") ?? ""
+    if out_path.is_empty() {
+        std.sys.Stdio.eprintln("usage: hfilm render [--project PATH | --demo] --out <dir_or_wav> [--format png-seq|wav] [--max-frames N]")
+        return 2
+    }
+    let fmt = std.text.ascii_lower_str(opt_val(args, "--format") ?? (if out_path.ends_with(".wav") { "wav" } else { "png-seq" }))
+    let s = load_cli_session(args) catch {
+        film_engine.EngineError { detail } => { std.sys.Stdio.eprintln("hfilm render: $detail"); return 1 }
+    }
+    if fmt == "wav" {
+        let bytes = film_io.render_audio_wav(s.project, s.seq_idx(), out_path) catch {
+            film_io.IoError { detail } => { std.sys.Stdio.eprintln("hfilm render: $detail"); return 1 }
+        }
+        out_line("Rendered stereo WAV -> $out_path ($bytes bytes)")
+        return 0
+    }
+    let max_f: u64 = if opt_val(args, "--max-frames") is .Some(v) { std.num.parse_u64(v) ?? 24u64 } else { 24u64 }
+    let w: u32 = if opt_val(args, "--width") is .Some(v) { (std.num.parse_u64(v) ?? 320u64).to_u32() } else { 320u32 }
+    let h: u32 = if opt_val(args, "--height") is .Some(v) { (std.num.parse_u64(v) ?? 180u64).to_u32() } else { 180u32 }
+    let count = film_io.render_image_sequence(s.project, s.seq_idx(), out_path, w, h, max_f) catch {
+        film_io.IoError { detail } => { std.sys.Stdio.eprintln("hfilm render: $detail"); return 1 }
+    }
+    out_line("Rendered $count PNG frames (${w}x${h}) -> $out_path")
+    0
+}
+
+priv fn cli_edl(args: Vec<str>) -> u8 needs { std.sys.Fs, std.sys.Stdio } {
+    if opt_val(args, "--import") is .Some(in_edl) {
+        let text = std.sys.Fs.read_text(in_edl) catch {
+            _ => { std.sys.Stdio.eprintln("hfilm edl: cannot read $in_edl"); return 1 }
+        }
+        let fps = if opt_val(args, "--fps") is .Some(f) {
+            film_time.FrameRate.parse(f) ?? film_time.FPS_24
+        } else { film_time.FPS_24 }
+        let proj = film_io.import_edl(text, fps) catch {
+            film_io.IoError { detail } => { std.sys.Stdio.eprintln("hfilm edl: $detail"); return 1 }
+        }
+        if opt_val(args, "--save-as") is .Some(save_path) {
+            film_io.save_project_file(save_path, proj) catch {
+                film_io.IoError { detail } => { std.sys.Stdio.eprintln("hfilm edl: $detail"); return 1 }
+            }
+            out_line("Imported $in_edl -> $save_path (${proj.sequences[0].clip_count()} clips)")
+        } else {
+            out_line(film_io.project_to_json(proj))
+        }
+        return 0
+    }
+    let s = load_cli_session(args) catch {
+        film_engine.EngineError { detail } => { std.sys.Stdio.eprintln("hfilm edl: $detail"); return 1 }
+    }
+    let edl = film_io.export_edl(s.project, s.seq_idx()) catch {
+        film_io.IoError { detail } => { std.sys.Stdio.eprintln("hfilm edl: $detail"); return 1 }
+    }
+    if opt_val(args, "--out") is .Some(out_p) {
+        std.sys.Fs.write(out_p, std.bytes.of_str(edl)) catch {
+            _ => { std.sys.Stdio.eprintln("hfilm edl: cannot write $out_p"); return 1 }
+        }
+        out_line("Exported CMX 3600 EDL -> $out_p (${edl.len()} bytes)")
+    } else {
+        out_line(edl)
+    }
+    0
+}
+
+priv fn cli_fcpxml(args: Vec<str>) -> u8 needs { std.sys.Fs, std.sys.Stdio } {
+    let s = load_cli_session(args) catch {
+        film_engine.EngineError { detail } => { std.sys.Stdio.eprintln("hfilm fcpxml: $detail"); return 1 }
+    }
+    let xml = film_io.export_fcpxml(s.project, s.seq_idx()) catch {
+        film_io.IoError { detail } => { std.sys.Stdio.eprintln("hfilm fcpxml: $detail"); return 1 }
+    }
+    if opt_val(args, "--out") is .Some(out_p) {
+        std.sys.Fs.write(out_p, std.bytes.of_str(xml)) catch {
+            _ => { std.sys.Stdio.eprintln("hfilm fcpxml: cannot write $out_p"); return 1 }
+        }
+        out_line("Exported FCPXML 1.10 -> $out_p (${xml.len()} bytes)")
+    } else {
+        out_line(xml)
+    }
+    0
+}
+
+priv fn cli_otio(args: Vec<str>) -> u8 needs { std.sys.Fs, std.sys.Stdio } {
+    let s = load_cli_session(args) catch {
+        film_engine.EngineError { detail } => { std.sys.Stdio.eprintln("hfilm otio: $detail"); return 1 }
+    }
+    let otio = film_io.export_otio_json(s.project, s.seq_idx()) catch {
+        film_io.IoError { detail } => { std.sys.Stdio.eprintln("hfilm otio: $detail"); return 1 }
+    }
+    if opt_val(args, "--out") is .Some(out_p) {
+        std.sys.Fs.write(out_p, std.bytes.of_str(otio)) catch {
+            _ => { std.sys.Stdio.eprintln("hfilm otio: cannot write $out_p"); return 1 }
+        }
+        out_line("Exported OTIO JSON -> $out_p (${otio.len()} bytes)")
+    } else {
+        out_line(otio)
+    }
+    0
+}
+
+priv fn cli_exec(args: Vec<str>) -> u8 needs { std.sys.Fs, std.sys.Stdio } {
+    // Collect positional args after `exec` skipping `--flag val` pairs.
+    let pos: Vec<str> = []
+    let i: u64 = 1
+    while i < args.len() {
+        let a = args[i].clone()
+        if a == "--project" || a == "--save-as" {
+            i += 2
+            continue
+        }
+        if a == "--demo" || a == "--save" {
+            i += 1
+            continue
+        }
+        pos.push(move a)
+        i += 1
+    }
+    if pos.len() == 0 {
+        std.sys.Stdio.eprintln("usage: hfilm exec [--project PATH | --demo] <command_id> [json_params] [--save-as out.bfilm]")
+        return 2
+    }
+    let cmd_id = pos[0].clone()
+    let params = if pos.len() >= 2 { pos[1].clone() } else { "{}" }
+    let s = load_cli_session(args) catch {
+        film_engine.EngineError { detail } => { std.sys.Stdio.eprintln("hfilm exec: $detail"); return 1 }
+    }
+    let res = s.execute(cmd_id, params) catch {
+        film_engine.EngineError { detail } => { std.sys.Stdio.eprintln("hfilm exec $cmd_id: $detail"); return 1 }
+    }
+    maybe_save(mut s, args) catch {
+        film_engine.EngineError { detail } => { std.sys.Stdio.eprintln("hfilm exec save: $detail"); return 1 }
+    }
+    out_line(res)
+    0
+}
+
+priv fn cli_run(args: Vec<str>) -> u8 needs { std.sys.Fs, std.sys.Stdio } {
+    let script_path = ""
+    let i: u64 = 1
+    while i < args.len() {
+        let a = args[i].clone()
+        if a == "--project" || a == "--save-as" {
+            i += 2
+            continue
+        }
+        if a == "--demo" || a == "--save" {
+            i += 1
+            continue
+        }
+        script_path = move a
+        break
+    }
+    if script_path.is_empty() {
+        std.sys.Stdio.eprintln("usage: hfilm run [--project PATH | --demo] <script.jsonl> [--save-as out.bfilm]")
+        return 2
+    }
+    let text = std.sys.Fs.read_text(script_path) catch {
+        _ => { std.sys.Stdio.eprintln("hfilm run: cannot read $script_path"); return 1 }
+    }
+    let s = load_cli_session(args) catch {
+        film_engine.EngineError { detail } => { std.sys.Stdio.eprintln("hfilm run: $detail"); return 1 }
+    }
+    let steps = s.run_script(text)
+    let ok_all = true
+    for st in steps {
+        out_line(std.json.encode(st))
+        if !st.ok { ok_all = false }
+    }
+    if !ok_all { return 1 }
+    maybe_save(mut s, args) catch {
+        film_engine.EngineError { detail } => { std.sys.Stdio.eprintln("hfilm run save: $detail"); return 1 }
+    }
+    0
+}
+
+priv fn cli_commands(args: Vec<str>) -> u8 needs { std.sys.Stdio } {
+    let filter = if args.len() >= 2 && !args[1].starts_with("-") { std.text.ascii_lower_str(args[1]) } else { "" }
+    let cmds = film_engine.list_commands()
+    let filtered: Vec<film_engine.CommandSpec> = []
+    for c in cmds {
+        if filter.is_empty() || std.text.ascii_lower_str(c.id).contains(filter) || std.text.ascii_lower_str(c.summary).contains(filter) {
+            filtered.push(c.clone())
+        }
+    }
+    if args.contains("--json") {
+        let raw = std.json.encode(filtered)
+        out_line(std.json.format_pretty(raw) ?? raw)
+        return 0
+    }
+    for c in filtered {
+        out_line("${c.id}  [${c.category}]  ${c.summary}")
+    }
+    0
+}

@@ -1,0 +1,106 @@
+/// Program Monitor canvas renderer (with live GPU texture or scanline-merged vector fallback)
+/// and live 64-column Luma Waveform Scope canvas for the Color workspace.
+namespace hfilm
+
+priv fn srgb_to_linear_f32(b: u8) -> f32 {
+    let u = b.to_f32() / 255.0
+    if u <= 0.04045 { u / 12.92 } else { std.f64.pow(((u.to_f64() + 0.055) / 1.055), 2.4).to_f32() }
+}
+
+priv fn quad_tri(mut ctx: ui.canvas.Ctx, x0: f32, y0: f32, x1: f32, y1: f32, ink: ui.Color) {
+    let p0 = ui.canvas.Pt.new(x0, y0)
+    let p1 = ui.canvas.Pt.new(x1, y0)
+    let p2 = ui.canvas.Pt.new(x1, y1)
+    let p3 = ui.canvas.Pt.new(x0, y1)
+    ctx.tri_solid(p0, p1, p2, ink, 0u32)
+    ctx.tri_solid(p0, p2, p3, ink, 0u32)
+}
+
+priv fn abs_diff_u8(a: u8, b: u8) -> u8 {
+    if a >= b { a - b } else { b - a }
+}
+
+/// Draw the Program Monitor picture: uses GPU texture (`v.image`) when uploaded in a live window,
+/// or renders the exact composited `FrameBuffer` via scanline RLE quads on `v.canvas_static`
+/// so headless `--snap` PNG captures show the real graded frame!
+pub fn draw_program_monitor(s: Model, mut v: ui.View<Msg>, mon_w: f32, mon_h: f32) {
+    if !s.monitor_image.is_none() {
+        v.image("monitor_img", ui.Size { w: mon_w, h: mon_h }, s.monitor_image)
+        v.describe_image("Program Monitor frame")
+        return
+    }
+    let fb = s.preview.clone()
+    v.canvas_static("monitor_canvas", ui.Size { w: mon_w, h: mon_h }) { mut ctx =>
+        let bg = ui.Color { r: 0.02, g: 0.02, b: 0.025, a: 1.0 }
+        quad_tri(mut ctx, 0.0, 0.0, mon_w, mon_h, bg)
+        if fb.width == 0 || fb.height == 0 { return }
+        // Render the 16:9 frame via RLE-merged horizontal scanline strokes (1 stroke per run,
+        // staying well within Blood's per-canvas primitive budget while filling 100% of the monitor).
+        let cols: u32 = 32
+        let rows: u32 = 18
+        let cw = mon_w / cols.to_f32()
+        let ch = mon_h / rows.to_f32()
+        for ry in 0..rows {
+            let sy = (ry * fb.height + fb.height / (rows * 2)) / rows
+            let sy_c = if sy >= fb.height { fb.height - 1 } else { sy }
+            let ym = (ry.to_f32() + 0.5) * ch
+            let rx: u32 = 0
+            while rx < cols {
+                let sx = (rx * fb.width + fb.width / (cols * 2)) / cols
+                let sx_c = if sx >= fb.width { fb.width - 1 } else { sx }
+                let p0 = fb.pixel_at(sx_c, sy_c)
+                let run_end = rx + 1
+                while run_end < cols {
+                    let nx = (run_end * fb.width + fb.width / (cols * 2)) / cols
+                    let nx_c = if nx >= fb.width { fb.width - 1 } else { nx }
+                    let p1 = fb.pixel_at(nx_c, sy_c)
+                    if abs_diff_u8(p0[0], p1[0]) <= 14u8 && abs_diff_u8(p0[1], p1[1]) <= 14u8 && abs_diff_u8(p0[2], p1[2]) <= 14u8 {
+                        run_end += 1
+                    } else {
+                        break
+                    }
+                }
+                let ink = ui.Color {
+                    r: srgb_to_linear_f32(p0[0])
+                    g: srgb_to_linear_f32(p0[1])
+                    b: srgb_to_linear_f32(p0[2])
+                    a: 1.0
+                }
+                let x0 = rx.to_f32() * cw
+                let x1 = run_end.to_f32() * cw
+                ctx.line(
+                    ui.canvas.Pt.new(x0, ym),
+                    ui.canvas.Pt.new(x1, ym),
+                    ui.canvas.StrokeStyle { width: ch + 0.8, ink }
+                )
+                rx = run_end
+            }
+        }
+    }
+}
+
+/// Draw the 64-column Luma Waveform Scope with 0 / 50 / 100 IRE graticule lines.
+pub fn draw_luma_scope(scopes: film_render.ScopeSummary, mut v: ui.View<Msg>, w: f32, h: f32) {
+    let cols = scopes.columns.clone()
+    v.canvas_static("luma_scope", ui.Size { w, h }) { mut ctx =>
+        quad_tri(mut ctx, 0.0, 0.0, w, h, ui.Color { r: 0.018, g: 0.024, b: 0.022, a: 1.0 })
+        let grid = ui.canvas.StrokeStyle { width: 1.0, ink: ui.Color { r: 0.14, g: 0.22, b: 0.18, a: 0.65 } }
+        ctx.line(ui.canvas.Pt.new(0.0, h * 0.15), ui.canvas.Pt.new(w, h * 0.15), grid)
+        ctx.line(ui.canvas.Pt.new(0.0, h * 0.5), ui.canvas.Pt.new(w, h * 0.5), grid)
+        ctx.line(ui.canvas.Pt.new(0.0, h * 0.85), ui.canvas.Pt.new(w, h * 0.85), grid)
+        let n = cols.len()
+        if n == 0 { return }
+        let step = w / n.to_f32()
+        let trace_span = ui.canvas.StrokeStyle { width: std.f32.max(2.0, step * 0.62), ink: ui.Color { r: 0.12, g: 0.82, b: 0.36, a: 0.55 } }
+        let trace_mean = ui.canvas.StrokeStyle { width: std.f32.max(2.2, step * 0.72), ink: ui.Color { r: 0.38, g: 1.0, b: 0.58, a: 0.95 } }
+        for i in 0..n {
+            let (lo, mean, hi) = cols[i]
+            let x = (i.to_f32() + 0.5) * step
+            let y_hi = h - std.f32.clamp(hi, 0.0, 1.0) * (h - 8.0) - 4.0
+            let y_lo = h - std.f32.clamp(lo, 0.0, 1.0) * (h - 8.0) - 4.0
+            let y_m = h - std.f32.clamp(mean, 0.0, 1.0) * (h - 8.0) - 4.0
+            ctx.line(ui.canvas.Pt.new(x, y_hi), ui.canvas.Pt.new(x, std.f32.max(y_lo, y_hi + 2.0)), trace_span)
+            ctx.line(ui.canvas.Pt.new(x, y_m - 1.5), ui.canvas.Pt.new(x, y_m + 1.5), trace_mean)
+        }
+    }
+}

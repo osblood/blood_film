@@ -1,0 +1,29 @@
+# hero_repo.toml — blood_film
+
+name              = "blood_film"
+display           = "Blood Film"
+description       = "Native non-linear video editor in Blood (port of FilmCraft) with PoraUI desktop studio, CLI, exact tick timing, color grading, audio mixing, and EDL/FCPXML/OTIO interchange."
+status            = "construction"
+forge_org         = "blood_code"
+forge_repo        = "blood_film"
+forge_repo_branch = "development"
+
+services = []
+
+[[content]]
+name         = "blood_film_docs"
+path         = "docs"
+display      = "Blood Film Docs"
+description  = "Collection marker over the blood_film documentation books."
+status       = "ok"
+content_type = "hero_collection"
+dependencies = []
+
+[[content]]
+name         = "blood_film_manual"
+path         = "docs/blood_film_manual"
+display      = "Blood Film Manual"
+description  = "Engineering and user manual for Blood Film (hfilm)."
+status       = "ok"
+content_type = "hero_doc"
+dependencies = []
