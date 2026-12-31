@@ -33,11 +33,11 @@ test-app: libs ## Run hostless UI harness tests for ui/
 
 snap: ui ## Capture headless PNG screenshots of key editor scenes
 	@mkdir -p target/snaps
-	@for s in empty timeline color_grade audio_mix; do \
+	@for s in empty timeline color_grade audio_mix export new_project export_modal; do \
 	  $(wildcard $(UI_HOME)/bin/ui-run) target/hfilm_ui --scene $$s --theme dark --size 1280x820 --snap target/snaps/$${s}_dark.png || exit 1; \
 	done
 	@$(wildcard $(UI_HOME)/bin/ui-run) target/hfilm_ui --scene timeline --theme light --size 1280x820 --snap target/snaps/timeline_light.png
-	@python3 -c 'import pathlib, struct; files = ["target/snaps/empty_dark.png","target/snaps/timeline_dark.png","target/snaps/color_grade_dark.png","target/snaps/audio_mix_dark.png","target/snaps/timeline_light.png"]; bad = [f for f in files if not pathlib.Path(f).read_bytes().startswith(b"\x89PNG\r\n\x1a\n") or len(pathlib.Path(f).read_bytes()) <= 2048 or struct.unpack(">II", pathlib.Path(f).read_bytes()[16:24])[0] < 1280]; assert not bad, f"invalid pngs: {bad}"; print(f"OK: verified {len(files)} PNG captures in target/snaps/")'
+	@python3 -c 'import pathlib, struct; files = ["target/snaps/empty_dark.png","target/snaps/timeline_dark.png","target/snaps/color_grade_dark.png","target/snaps/audio_mix_dark.png","target/snaps/export_dark.png","target/snaps/new_project_dark.png","target/snaps/export_modal_dark.png","target/snaps/timeline_light.png"]; bad = [f for f in files if not pathlib.Path(f).read_bytes().startswith(b"\x89PNG\r\n\x1a\n") or len(pathlib.Path(f).read_bytes()) <= 2048 or struct.unpack(">II", pathlib.Path(f).read_bytes()[16:24])[0] < 1280]; assert not bad, f"invalid pngs: {bad}"; print(f"OK: verified {len(files)} GPU-textured PNG captures in target/snaps/")'
 
 docs-check: ## Validate manual processing order with hdocs
 	@hdocs check docs/blood_film_manual

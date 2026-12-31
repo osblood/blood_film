@@ -58,6 +58,7 @@ priv struct NewProjectParams {
     fps: Option<str> = .None
     width: Option<u32> = .None
     height: Option<u32> = .None
+    sample_rate: Option<u32> = .None
 }
 
 @derive(std.Json)
@@ -131,6 +132,36 @@ priv struct ClipRemoveParams {
 
 @derive(Copy, std.Json)
 priv struct ClipIdParams { clip_id: u64 }
+
+@derive(std.Json)
+priv struct ClipTransformParams {
+    clip_id: u64
+    pos_x: Option<f64> = .None
+    pos_y: Option<f64> = .None
+    scale: Option<f64> = .None
+    rotation_deg: Option<f64> = .None
+    opacity: Option<f64> = .None
+}
+
+@derive(std.Json)
+priv struct ClipEffectsParams {
+    clip_id: u64
+    vignette: Option<f64> = .None
+    blur: Option<f64> = .None
+    sharpen: Option<f64> = .None
+    chroma_key: Option<bool> = .None
+    chroma_tolerance: Option<f64> = .None
+}
+
+@derive(std.Json)
+priv struct ExportSeqParams {
+    dir: str
+    ext: Option<str> = .None
+    start_frame: Option<i64> = .None
+    end_frame: Option<i64> = .None
+    width: Option<u32> = .None
+    height: Option<u32> = .None
+}
 
 @derive(std.Json)
 priv struct TransitionSetParams {
@@ -237,7 +268,7 @@ pub fn Session.execute(mut s: Session, id: str, params_json: str = "{}") -> str 
                 height: p.height ?? 720u32
                 fps
                 drop_frame: fps.supports_drop_frame()
-                sample_rate: 48000
+                sample_rate: p.sample_rate ?? 48000u32
                 channels: 2
             }
             s.project = film_project.Project.new(p.name ?? "Untitled Film", settings)
@@ -542,6 +573,35 @@ pub fn Session.execute(mut s: Session, id: str, params_json: str = "{}") -> str 
                 .None => "{\"redone\":null}"
             }
         }
+        "clip.transform" => {
+            let p = decode_params<ClipTransformParams>(params_json)?
+            let .Some(clip) = s.project.find_clip(p.clip_id) else {
+                fail EngineError { detail: "clip ${p.clip_id} not found" }
+            }
+            s.begin_edit("Transform ${clip.name}")
+            if p.pos_x is .Some(v) { clip.transform.pos_x = v }
+            if p.pos_y is .Some(v) { clip.transform.pos_y = v }
+            if p.scale is .Some(v) { clip.transform.scale = std.num.clamp(v, 0.05, 8.0) }
+            if p.rotation_deg is .Some(v) { clip.transform.rotation_deg = std.num.clamp(v, -360.0, 360.0) }
+            if p.opacity is .Some(v) { clip.transform.opacity = std.num.clamp(v, 0.0, 1.0) }
+            let _ = s.project.update_clip(move clip) catch { film_project.ProjectError { detail } => fail EngineError { detail } }
+            "{\"ok\":true,\"clip_id\":${p.clip_id}}"
+        }
+        "clip.effects" => {
+            let p = decode_params<ClipEffectsParams>(params_json)?
+            let .Some(clip) = s.project.find_clip(p.clip_id) else {
+                fail EngineError { detail: "clip ${p.clip_id} not found" }
+            }
+            s.begin_edit("Effects ${clip.name}")
+            clip.grade.enabled = true
+            if p.vignette is .Some(v) { clip.grade.vignette = std.num.clamp(v, 0.0, 1.0) }
+            if p.blur is .Some(v) { clip.grade.blur = std.num.clamp(v, 0.0, 6.0) }
+            if p.sharpen is .Some(v) { clip.grade.sharpen = std.num.clamp(v, 0.0, 1.0) }
+            if p.chroma_key is .Some(v) { clip.grade.chroma_key = v }
+            if p.chroma_tolerance is .Some(v) { clip.grade.chroma_tolerance = std.num.clamp(v, 0.05, 0.65) }
+            let _ = s.project.update_clip(move clip) catch { film_project.ProjectError { detail } => fail EngineError { detail } }
+            "{\"ok\":true,\"clip_id\":${p.clip_id}}"
+        }
         "export.frame" => {
             let p = decode_params<ExportFrameParams>(params_json)?
             let at = parse_at(s, p.at, s.playhead())?
@@ -550,6 +610,16 @@ pub fn Session.execute(mut s: Session, id: str, params_json: str = "{}") -> str 
                 film_io.IoError { detail } => fail EngineError { detail }
             }
             "{\"path\":${std.json.encode(p.path)},\"bytes\":$bytes}"
+        }
+        "export.sequence" => {
+            let p = decode_params<ExportSeqParams>(params_json)?
+            let max_f = if p.end_frame is .Some(ef) && ef > 0 { ef.to_u64() } else { 0u64 }
+            let count = film_io.render_image_sequence(
+                s.project, s.seq_idx(), p.dir, p.width ?? 0u32, p.height ?? 0u32, max_f
+            ) catch {
+                film_io.IoError { detail } => fail EngineError { detail }
+            }
+            "{\"dir\":${std.json.encode(p.dir)},\"frames\":$count}"
         }
         "export.audio" => {
             let p = decode_params<PathParams>(params_json)?

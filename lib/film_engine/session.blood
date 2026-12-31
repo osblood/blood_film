@@ -124,6 +124,8 @@ pub fn list_commands() -> Vec<CommandSpec> {
         CommandSpec { id: "clip.move", category: "clip", summary: "Move a clip to a new timeline position", params: "{\"clip_id\":u64,\"start\":str}" }
         CommandSpec { id: "clip.remove", category: "clip", summary: "Remove a clip (with optional ripple delete)", params: "{\"clip_id\":u64,\"ripple\"?:bool}" }
         CommandSpec { id: "clip.select", category: "clip", summary: "Select a clip by ID", params: "{\"clip_id\":u64}" }
+        CommandSpec { id: "clip.transform", category: "clip", summary: "Set clip position, scale, rotation, and opacity", params: "{\"clip_id\":u64,\"pos_x\"?:f64,\"pos_y\"?:f64,\"scale\"?:f64,\"rotation_deg\"?:f64,\"opacity\"?:f64}" }
+        CommandSpec { id: "clip.effects", category: "effects", summary: "Set clip vignette, blur, sharpen, and chroma key effects", params: "{\"clip_id\":u64,\"vignette\"?:f64,\"blur\"?:f64,\"sharpen\"?:f64,\"chroma_key\"?:bool,\"chroma_tolerance\"?:f64}" }
         CommandSpec { id: "transition.set", category: "clip", summary: "Set incoming or outgoing transition on a clip", params: "{\"clip_id\":u64,\"kind\":str,\"frames\"?:i64,\"side\"?:\"in\"|\"out\"}" }
         CommandSpec { id: "color.grade", category: "color", summary: "Adjust color grading parameters on a clip", params: "{\"clip_id\":u64,\"exposure\"?:f64,\"contrast\"?:f64,\"saturation\"?:f64,\"temperature\"?:f64,\"tint\"?:f64,\"lift\"?:f64,\"gamma\"?:f64,\"gain\"?:f64}" }
         CommandSpec { id: "color.preset", category: "color", summary: "Apply a creative color look preset to a clip", params: "{\"clip_id\":u64,\"preset\":str}" }
@@ -137,6 +139,7 @@ pub fn list_commands() -> Vec<CommandSpec> {
         CommandSpec { id: "edit.undo", category: "edit", summary: "Undo the most recent edit", params: "{}" }
         CommandSpec { id: "edit.redo", category: "edit", summary: "Redo the most recently undone edit", params: "{}" }
         CommandSpec { id: "export.frame", category: "export", summary: "Render a frame to PNG, JPEG, BMP, or FFV1", params: "{\"path\":str,\"at\"?:str,\"width\"?:u32,\"height\"?:u32}" }
+        CommandSpec { id: "export.sequence", category: "export", summary: "Render a range of frames as a numbered PNG/JPEG image sequence", params: "{\"dir\":str,\"ext\"?:str,\"start_frame\"?:i64,\"end_frame\"?:i64,\"width\"?:u32,\"height\"?:u32}" }
         CommandSpec { id: "export.audio", category: "export", summary: "Mix sequence audio to a 16-bit stereo WAV file", params: "{\"path\":str}" }
         CommandSpec { id: "export.edl", category: "export", summary: "Export sequence as CMX 3600 EDL", params: "{\"path\"?:str}" }
         CommandSpec { id: "export.fcpxml", category: "export", summary: "Export sequence as FCPXML 1.10", params: "{\"path\"?:str}" }

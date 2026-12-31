@@ -1,21 +1,128 @@
-/// Elm-style UI model, messages, scene presets, and state transitions for Blood Film (`hfilm`).
+/// Elm-style UI model, NLE workspace/tool/modal/palette state, messages, scenes, and transitions
+/// for Blood Film (`hfilm_ui`).
 namespace hfilm_ui
 
-/// Preview resolution for fast interactive Program Monitor rendering.
-pub const PREVIEW_W: u32 = 160
-pub const PREVIEW_H: u32 = 90
+/// Full-resolution 16:9 preview dimensions for Source & Program Monitors (GPU-textured).
+pub const PREVIEW_W: u32 = 480
+pub const PREVIEW_H: u32 = 270
+/// Media Bin & Timeline filmstrip thumbnail dimensions (GPU-textured).
+pub const THUMB_W: u32 = 128
+pub const THUMB_H: u32 = 72
+/// Scopes & color wheel GPU texture dimensions.
+pub const SCOPE_W: u32 = 276
+pub const SCOPE_H: u32 = 152
+pub const VEC_SIZE: u32 = 152
+pub const WHEEL_SIZE: u32 = 76
 
-pub const SCENES: [str; 5] = ["timeline", "empty", "color_grade", "audio_mix", "export"]
+pub const SCENES: [str; 7] = ["timeline", "empty", "color_grade", "audio_mix", "export", "new_project", "export_modal"]
 
-/// Every interactive user action in the Blood Film desktop UI.
+/// Far-left timeline editing tools.
+@derive(Copy, Eq)
+pub enum ToolKind {
+    Select
+    Razor
+    Trim
+    Slip
+    Hand
+    Text
+}
+
+pub fn ToolKind.key(tool: ToolKind) -> str {
+    match tool {
+        .Select => "select"
+        .Razor => "razor"
+        .Trim => "trim"
+        .Slip => "slip"
+        .Hand => "hand"
+        .Text => "text"
+    }
+}
+
+pub fn ToolKind.from_index(idx: u64) -> ToolKind {
+    match idx {
+        1 => .Razor
+        2 => .Trim
+        3 => .Slip
+        4 => .Hand
+        5 => .Text
+        _ => .Select
+    }
+}
+
+pub fn ToolKind.hint(tool: ToolKind) -> str {
+    match tool {
+        .Select => "Select (V) • Click clip to inspect • C for Razor • Space Play/Pause • J/K/L Shuttle • I/O Marks"
+        .Razor => "Razor (C) • Click Split to cut active clips at the playhead"
+        .Trim => "Trim (B) • Adjust clip start/duration or use Effect Controls"
+        .Slip => "Slip (Y) • Shift source in/out without moving clip position"
+        .Hand => "Hand (H) • Pan across the timeline or adjust timeline zoom"
+        .Text => "Type (T) • Click + Title or Import Media to create title overlays"
+    }
+}
+
+/// Active PoraUI modal dialog.
+@derive(Copy, Eq)
+pub enum ActiveModal {
+    None
+    NewProject
+    OpenProject
+    SaveProject
+    ImportMedia
+    ExportModal
+}
+
+/// Pending host filesystem operation executed on the next `ui_debug.run_with_window` turn.
+pub enum DiskOp {
+    ScanProjects { dir: str }
+    ScanMedia { dir: str }
+    OpenProject { path: str }
+    SaveProject { path: str }
+    ImportMediaFile { path: str }
+    RunExport
+}
+
+/// Every interactive user action in Blood Film.
 pub enum Msg {
-    WorkspaceTab { nav: poraui.Navigation }
+    /// Navigation & tabs (`poraui.tabs`)
+    WorkspaceNav { nav: poraui.Navigation }
+    LeftTabNav { nav: poraui.Navigation }
+    CenterTabNav { nav: poraui.Navigation }
+    /// Far-left timeline tool group (`poraui.toggle_button_group`)
+    ToolGroup { event: poraui.ToggleGroupEvent }
+    /// File & modal actions (`poraui.modal`, `poraui.command_palette`)
+    OpenModal { modal: ActiveModal }
+    CloseModal
+    OpenPalette
+    PaletteEvent { event: poraui.PickerEvent }
+    /// New Project modal fields
+    SetNewProjName { text: str }
+    SetNewProjRes { preset: u64 }
+    SetNewProjFps { preset: u64 }
+    SetNewProjSampleRate { preset: u64 }
+    ConfirmNewProject
+    /// Open / Save / Import modal fields
+    SetBrowseDir { text: str }
+    RefreshBrowse
+    SetOpenPath { text: str }
+    PickProjectFile { path: str }
+    ConfirmOpenProject
+    SetSavePath { text: str }
+    ConfirmSaveProject
+    SetImportPath { text: str }
+    PickImportFile { path: str }
+    ConfirmImportFile
+    /// Timeline options & chrome
+    ToggleSnap
+    ToggleLinked
+    AdjustZoom { delta: f32 }
     ToggleTheme
     Undo
     Redo
-    /// Transport
+    /// Transport & J/K/L shuttle
     PlayToggle
+    Shuttle { dir: i64 }
     SeekStart
+    SeekEnd
     StepFrames { delta: i64 }
     ScrubFrame { frame: f32 }
     SetMarkIn
@@ -23,84 +130,280 @@ pub enum Msg {
     SplitAtPlayhead
     RippleDeleteSelected
     AddMarker
-    /// Media bin & generators
+    JumpToTick { tick: i64 }
+    /// Media bin & search
+    SetBinSearch { text: str }
+    SelectMedia { media_id: u64 }
     AddGenerator { kind: film_project.MediaKind }
     PlaceMedia { media_id: u64 }
     /// Timeline selection & track controls
     SelectClip { clip_id: u64 }
     ToggleVideoTrackVisible { index: u64 }
+    ToggleVideoTrackLock { index: u64 }
     ToggleAudioTrackMute { index: u64 }
     ToggleAudioTrackSolo { index: u64 }
+    ToggleAudioTrackLock { index: u64 }
     SetAudioTrackVolume { index: u64, db: f32 }
     SetAudioTrackPan { index: u64, pan: f32 }
-    /// Clip Edit inspector
+    /// Effects panel disclosures
+    ToggleFxGroup { group: u64 }
+    /// Clip Transform & Effects inspector
     SetClipOpacity { value: f32 }
     SetClipScale { value: f32 }
+    SetClipPosX { value: f32 }
+    SetClipPosY { value: f32 }
+    SetClipRotation { value: f32 }
+    SetClipVignette { value: f32 }
+    SetClipBlur { value: f32 }
+    SetClipSharpen { value: f32 }
+    ToggleClipChromaKey
     SetClipTransition { kind: film_project.TransitionKind }
-    /// Color grading inspector
+    /// Color grading panel (Lumetri Color)
     ToggleGradeEnabled
     ApplyPreset { preset: film_project.ColorPreset }
     SetExposure { value: f32 }
     SetContrast { value: f32 }
     SetSaturation { value: f32 }
     SetTemperature { value: f32 }
+    SetTint { value: f32 }
     SetLift { value: f32 }
     SetGamma { value: f32 }
     SetGain { value: f32 }
     ResetGrade
-    /// Export inspector
+    /// Export workspace & modal
     SelectExportFormat { format: u64 }
+    SelectExportRes { preset: u64 }
+    SelectExportRange { mode: u64 }
+    SetExportQuality { quality: f32 }
     SetExportPath { text: str }
     TriggerExport
-    DismissNotice
+    /// Toasts (`poraui.toast_region`)
+    DismissToast { key: str }
 }
 
-/// Complete desktop editor model.
+/// Build the searchable Command Palette items.
+pub fn build_command_palette() -> poraui.PickerState {
+    let items: Vec<poraui.Item> = [
+        poraui.Item { key: "file.new", label: "File: New Project…", detail: "Create a new sequence with resolution & FPS presets" }
+        poraui.Item { key: "file.open", label: "File: Open Project…", detail: "Browse and load a .bfilm or .json project" }
+        poraui.Item { key: "file.save", label: "File: Save Project As…", detail: "Save active project to .bfilm archive" }
+        poraui.Item { key: "file.import", label: "File: Import Media…", detail: "Import still images, WAV audio, or generators" }
+        poraui.Item { key: "file.export", label: "File: Export & Render…", detail: "Render PNG/JPEG/FFV1, WAV, EDL, FCPXML, or OTIO" }
+        poraui.Item { key: "edit.split", label: "Timeline: Razor Split at Playhead", detail: "Cut clips under playhead on all tracks (C)" }
+        poraui.Item { key: "edit.marker", label: "Timeline: Add Marker", detail: "Drop a named marker at current timecode (M)" }
+        poraui.Item { key: "edit.ripple", label: "Timeline: Ripple Delete Selected Clip", detail: "Remove clip and close gap" }
+        poraui.Item { key: "edit.undo", label: "Edit: Undo", detail: "Revert most recent timeline edit" }
+        poraui.Item { key: "edit.redo", label: "Edit: Redo", detail: "Re-apply undone edit" }
+        poraui.Item { key: "ws.edit", label: "Workspace: Edit", detail: "Media Bin, Source & Program Monitors, Multi-Track Timeline" }
+        poraui.Item { key: "ws.color", label: "Workspace: Color", detail: "Lumetri Scopes, Color Wheels & Linear-Light Grading" }
+        poraui.Item { key: "ws.audio", label: "Workspace: Audio", detail: "Stereo Track Mixer, Gain/Pan & Broadcast Loudness" }
+        poraui.Item { key: "ws.export", label: "Workspace: Export", detail: "Delivery presets, codecs & interchange formats" }
+        poraui.Item { key: "color.noir", label: "Color: Apply Noir Monochrome Look", detail: "High-contrast monochrome grade on active clip" }
+        poraui.Item { key: "view.theme", label: "View: Toggle Dark / Light Theme", detail: "Switch studio appearance" }
+    ]
+    poraui.PickerState.new(move items)
+}
+
+/// Complete desktop NLE studio model.
 pub struct Model {
     pub theme: poraui.theme.Theme
     pub dark: bool = true
     pub session: film_engine.Session
+    /// Top workspace tab (`0=Edit`, `1=Color`, `2=Audio`, `3=Export`).
+    pub workspace_tab: u64 = 0
+    /// Left panel tab (`0=Project`, `1=Effects`, `2=Markers`, `3=History`).
+    pub left_tab: u64 = 0
+    /// Middle panel tab (`0=Source`, `1=Effect Controls`, `2=Audio Mixer`).
+    pub center_tab: u64 = 0
+    /// Active timeline tool & PoraUI SelectedKeys for `toggle_button_group`.
+    pub tool: ToolKind = .Select
+    pub tool_keys: poraui.core.SelectedKeys
+    pub snap_enabled: bool = true
+    pub linked_selection: bool = true
+    pub timeline_zoom: f32 = 1.0
+    pub bin_search: str = ""
+    pub selected_media_id: Option<u64> = .None
     pub playing: bool = false
-    /// Cached composited preview frame at the current playhead.
-    pub preview: film_render.FrameBuffer
-    /// Cached 64-column luma waveform & RGB parade for the Color workspace.
-    pub scopes: film_render.ScopeSummary
-    /// Cached stereo peak meters for the Audio workspace.
-    pub meters: film_render.AudioMeters
-    /// GPU texture handle uploaded by `ui_debug.run_with_window` (absent in headless capture).
-    pub monitor_image: ui.ImageId = ui.ImageId.none()
-    /// True whenever `preview` changed and needs GPU re-upload.
-    pub frame_dirty: bool = true
-    /// Pending GPU texture ID to release after replacement.
-    pub stale_image: Option<ui.ImageId> = .None
-    /// Export workspace selection (0=PNG, 1=JPEG, 2=FFV1, 3=WAV, 4=EDL, 5=FCPXML, 6=OTIO, 7=.bfilm).
+    /// J/K/L shuttle speed (`-2`, `-1`, `0`, `1`, `2`).
+    pub shuttle_speed: i64 = 1
+    /// Effects browser collapsible section flags.
+    pub fx_trans_open: bool = true
+    pub fx_looks_open: bool = true
+    pub fx_video_open: bool = true
+
+    /// Active PoraUI modal & Command Palette state.
+    pub active_modal: ActiveModal = .None
+    pub palette: poraui.PickerState
+    /// New Project modal form state.
+    pub new_proj_name: str = "New Cinema Cut"
+    pub new_proj_res: u64 = 0
+    pub new_proj_fps: u64 = 0
+    pub new_proj_sr: u64 = 0
+    /// Open / Save / Import modal state.
+    pub browse_dir: str = "."
+    pub browse_entries: Vec<str> = []
+    pub recent_projects: Vec<str> = ["target/apollo_demo.bfilm", "target/trailer_cut.bfilm"]
+    pub open_path: str = "target/apollo_demo.bfilm"
+    pub save_path: str = "target/apollo_demo.bfilm"
+    pub import_path: str = "target/snaps/timeline_dark.png"
+    pub pending_disk_op: Option<DiskOp> = .None
+
+    /// Export workspace & modal state.
+    /// Formats: 0=PNG, 1=JPEG, 2=FFV1, 3=PNG Seq, 4=WAV, 5=EDL, 6=FCPXML, 7=OTIO, 8=.bfilm
     pub export_format: u64 = 0
+    /// Resolution: 0=Sequence, 1=1080p, 2=720p, 3=4K UHD
+    pub export_res: u64 = 0
+    /// Range: 0=Entire Sequence, 1=In–Out Range
+    pub export_range: u64 = 0
+    pub export_quality: f32 = 92.0
     pub export_path: str = "target/export_frame.png"
-    /// Pending host export request processed in the live window loop.
-    pub pending_export: bool = false
-    /// Transient status banner message & semantic tone.
-    pub notice: str = ""
-    pub notice_color: poraui.core.Color = .Success
+
+    /// Floating PoraUI toast stack.
+    pub toasts: Vec<poraui.Toast> = []
+    pub toast_seq: u64 = 0
+
+    /// Full-resolution CPU framebuffers rendered at the current playhead / source media.
+    pub preview: film_render.FrameBuffer
+    pub source_preview: film_render.FrameBuffer
+    pub luma_scope_fb: film_render.FrameBuffer
+    pub vectorscope_fb: film_render.FrameBuffer
+    pub wheel_lift_fb: film_render.FrameBuffer
+    pub wheel_gamma_fb: film_render.FrameBuffer
+    pub wheel_gain_fb: film_render.FrameBuffer
+    pub wave_a1_fb: film_render.FrameBuffer
+    pub wave_a2_fb: film_render.FrameBuffer
+    pub thumb_media_ids: Vec<u64> = []
+    pub thumb_fbs: Vec<film_render.FrameBuffer> = []
+    pub scopes: film_render.ScopeSummary
+    pub meters: film_render.AudioMeters
+
+    /// Uploaded GPU texture handles (used in BOTH live window AND headless `--snap`).
+    pub monitor_image: ui.ImageId = ui.ImageId.none()
+    pub source_image: ui.ImageId = ui.ImageId.none()
+    pub luma_scope_image: ui.ImageId = ui.ImageId.none()
+    pub vectorscope_image: ui.ImageId = ui.ImageId.none()
+    pub wheel_lift_image: ui.ImageId = ui.ImageId.none()
+    pub wheel_gamma_image: ui.ImageId = ui.ImageId.none()
+    pub wheel_gain_image: ui.ImageId = ui.ImageId.none()
+    pub wave_a1_image: ui.ImageId = ui.ImageId.none()
+    pub wave_a2_image: ui.ImageId = ui.ImageId.none()
+    pub thumb_images: Vec<ui.ImageId> = []
+    pub stale_images: Vec<ui.ImageId> = []
+    pub frame_dirty: bool = true
+    pub thumbs_dirty: bool = true
+    pub pending_upload_kind: u64 = 0
+}
+
+pub fn Model.push_toast(mut m: Model, title: str, detail: str = "", color: poraui.core.Color = .Success) {
+    m.toast_seq += 1
+    let key = "toast_${m.toast_seq}"
+    m.toasts.push(poraui.Toast { key, title: title.clone(), detail: detail.clone(), color })
+    if m.toasts.len() > 3 {
+        let trimmed: Vec<poraui.Toast> = []
+        for i in (m.toasts.len() - 3)..m.toasts.len() { trimmed.push(m.toasts[i].clone()) }
+        m.toasts = move trimmed
+    }
 }
 
 pub fn Model.from_session(move session: film_engine.Session, dark: bool) -> Model {
-    let theme = poraui.theme.Theme.skin(if dark { .Dark } else { .Light }, .Default)
+    let theme = film_theme(dark)
+    let first_media: Option<u64> = if session.project.media.len() > 1 {
+        .Some(session.project.media[1].id)
+    } else if session.project.media.len() > 0 {
+        .Some(session.project.media[0].id)
+    } else {
+        .None
+    }
+    let ws_tab: u64 = match session.workspace {
+        .Edit => 0
+        .Color => 1
+        .Audio => 2
+        .Export => 3
+    }
+    let center_tab: u64 = if session.workspace == .Audio { 2 } else { 0 }
+    let tk = poraui.core.SelectedKeys.new()
+    let _ = tk.activate("select", .Single, .Toggle, true)
     let m = Model {
         theme, dark, session: move session
+        workspace_tab: ws_tab
+        center_tab
+        tool_keys: move tk
+        selected_media_id: first_media
+        palette: build_command_palette()
         preview: film_render.FrameBuffer.black(PREVIEW_W, PREVIEW_H)
+        source_preview: film_render.FrameBuffer.black(PREVIEW_W, PREVIEW_H)
+        luma_scope_fb: film_render.FrameBuffer.black(SCOPE_W, SCOPE_H)
+        vectorscope_fb: film_render.FrameBuffer.black(VEC_SIZE, VEC_SIZE)
+        wheel_lift_fb: film_render.FrameBuffer.black(WHEEL_SIZE, WHEEL_SIZE)
+        wheel_gamma_fb: film_render.FrameBuffer.black(WHEEL_SIZE, WHEEL_SIZE)
+        wheel_gain_fb: film_render.FrameBuffer.black(WHEEL_SIZE, WHEEL_SIZE)
+        wave_a1_fb: render_audio_waveform_fb(320, 28, 1.4, false)
+        wave_a2_fb: render_audio_waveform_fb(320, 28, 3.7, true)
         scopes: film_render.ScopeSummary {}
         meters: film_render.AudioMeters {}
     }
+    m.refresh_thumbs()
     m.refresh_preview()
     move m
 }
 
-/// Re-composite the preview frame, video scopes, and audio meters at the current playhead.
+/// Rebuild 128×72 GPU thumbnails for all items currently in the Media Bin.
+pub fn Model.refresh_thumbs(mut m: Model) {
+    m.thumb_media_ids = []
+    m.thumb_fbs = []
+    for i in 0..m.session.project.media.len() {
+        let item = m.session.project.media[i].clone()
+        m.thumb_media_ids.push(item.id)
+        m.thumb_fbs.push(render_media_thumbnail(item, THUMB_W, THUMB_H))
+    }
+    m.thumbs_dirty = true
+    m.frame_dirty = true
+}
+
+/// Look up the uploaded GPU thumbnail `ui.ImageId` for `media_id`.
+pub fn Model.thumb_for_media(m: Model, media_id: u64) -> ui.ImageId {
+    let n = std.num.min(m.thumb_media_ids.len(), m.thumb_images.len())
+    for i in 0..n {
+        if m.thumb_media_ids[i] == media_id { return m.thumb_images[i] }
+    }
+    ui.ImageId.none()
+}
+
+/// Re-composite Program Monitor, Source Monitor, Luma Waveform, Vectorscope, Color Wheels, and Audio Meters.
 pub fn Model.refresh_preview(mut m: Model) {
     let tick = m.session.playhead()
     let si = m.session.seq_idx()
     m.preview = film_render.render_frame_procedural(m.session.project, si, tick, PREVIEW_W, PREVIEW_H)
     m.scopes = film_render.compute_scopes(m.preview)
+    m.luma_scope_fb = render_luma_waveform_fb(m.preview, SCOPE_W, SCOPE_H)
+    m.vectorscope_fb = render_vectorscope_fb(m.preview, VEC_SIZE, m.dark)
+
+    let src_media: Option<film_project.MediaItem> = if m.selected_media_id is .Some(mid) {
+        m.session.project.find_media(mid)
+    } else if m.session.project.media.len() > 0 {
+        .Some(m.session.project.media[0].clone())
+    } else {
+        .None
+    }
+    m.source_preview = match src_media {
+        .Some(item) => render_media_thumbnail(item, PREVIEW_W, PREVIEW_H)
+        .None => film_render.FrameBuffer.black(PREVIEW_W, PREVIEW_H)
+    }
+
+    let (lx, ly, mx, my, hx, hy): (f64, f64, f64, f64, f64, f64) = if m.active_clip() is .Some(c) {
+        let g = c.grade
+        (
+            (g.lift_r - g.lift_b) * 4.5, (g.lift_g - g.lift_r) * 4.5,
+            (g.gamma_r - g.gamma_b) * 2.0, (g.gamma_g - 1.0) * 2.0,
+            (g.gain_r - g.gain_b) * 2.2, (g.gain_g - 1.0) * 2.2
+        )
+    } else {
+        (0.0, 0.0, 0.0, 0.0, 0.0, 0.0)
+    }
+    m.wheel_lift_fb = render_color_wheel_fb(WHEEL_SIZE, lx, ly, m.dark)
+    m.wheel_gamma_fb = render_color_wheel_fb(WHEEL_SIZE, mx, my, m.dark)
+    m.wheel_gain_fb = render_color_wheel_fb(WHEEL_SIZE, hx, hy, m.dark)
+
     provide { std.sys.MemFs } {
         let slice_dur = film_time.TICKS_PER_SECOND / 12
         let buf = film_render.mix_audio(m.session.project, si, tick, slice_dur)
@@ -113,28 +416,56 @@ pub fn Model.refresh_preview(mut m: Model) {
 pub fn scene(name: str, dark: bool) -> Model {
     match name {
         "empty" => {
-            let s = film_engine.Session.new("New Project")
-            Model.from_session(move s, dark)
+            let s = film_engine.Session.new("Untitled Project")
+            let m = Model.from_session(move s, dark)
+            m.workspace_tab = 0
+            move m
         }
         "color_grade" => {
             let s = film_engine.Session.demo()
             s.workspace = .Color
-            Model.from_session(move s, dark)
+            let m = Model.from_session(move s, dark)
+            m.workspace_tab = 1
+            move m
         }
         "audio_mix" => {
             let s = film_engine.Session.demo()
             s.workspace = .Audio
-            Model.from_session(move s, dark)
+            let m = Model.from_session(move s, dark)
+            m.workspace_tab = 2
+            m.center_tab = 2
+            move m
         }
         "export" => {
             let s = film_engine.Session.demo()
             s.workspace = .Export
-            Model.from_session(move s, dark)
+            let m = Model.from_session(move s, dark)
+            m.workspace_tab = 3
+            move m
+        }
+        "new_project" => {
+            let s = film_engine.Session.demo()
+            let m = Model.from_session(move s, dark)
+            m.active_modal = .NewProject
+            move m
+        }
+        "export_modal" => {
+            let s = film_engine.Session.demo()
+            let m = Model.from_session(move s, dark)
+            m.active_modal = .ExportModal
+            move m
         }
         _ => {
             let s = film_engine.Session.demo()
             s.workspace = .Edit
-            Model.from_session(move s, dark)
+            let m = Model.from_session(move s, dark)
+            m.workspace_tab = 0
+            m.center_tab = 0
+            if m.session.project.media.len() >= 3 {
+                m.selected_media_id = .Some(m.session.project.media[2].id)
+                m.refresh_preview()
+            }
+            move m
         }
     }
 }
@@ -158,7 +489,7 @@ pub fn Model.active_clip(m: Model) -> Option<film_project.Clip> {
     .None
 }
 
-/// Total sequence duration in frames (minimum 240 frames = 10 s at 24 fps so scrubber is always usable).
+/// Total sequence duration in frames (minimum 240 frames = 10 s at 24 fps).
 pub fn Model.total_frames(m: Model) -> i64 {
     if m.session.project.sequences.len() == 0 { return 240 }
     let seq = m.session.project.sequences[m.session.seq_idx()].clone()
@@ -166,41 +497,246 @@ pub fn Model.total_frames(m: Model) -> i64 {
     std.num.max(240i64, dur_f)
 }
 
+priv fn export_dimensions(s: Model) -> (u32, u32) {
+    match s.export_res {
+        1 => (1920u32, 1080u32)
+        2 => (1280u32, 720u32)
+        3 => (3840u32, 2160u32)
+        _ => (s.session.settings().width, s.session.settings().height)
+    }
+}
+
+priv fn run_palette_command(mut s: Model, key: str) {
+    match key {
+        "file.new" => s.active_modal = .NewProject
+        "file.open" => {
+            s.active_modal = .OpenProject
+            s.pending_disk_op = .Some(.ScanProjects { dir: s.browse_dir.clone() })
+        }
+        "file.save" => s.active_modal = .SaveProject
+        "file.import" => {
+            s.active_modal = .ImportMedia
+            s.pending_disk_op = .Some(.ScanMedia { dir: s.browse_dir.clone() })
+        }
+        "file.export" => s.active_modal = .ExportModal
+        "edit.split" => {
+            let t = s.session.playhead()
+            s.session.begin_edit("Razor Split")
+            let created = s.session.project.razor_all(t) ?? []
+            if created.len() > 0 {
+                s.session.selected_clip_id = .Some(created[0])
+                s.push_toast("Split ${created.len()} clip(s)", "at playhead", .Success)
+                s.refresh_preview()
+            } else {
+                let _ = s.session.undo()
+                s.push_toast("Nothing to split", "Move playhead inside a clip", .Warning)
+            }
+        }
+        "edit.marker" => {
+            let t = s.session.playhead()
+            let count = if s.session.project.sequences.len() > 0 { s.session.project.sequences[s.session.seq_idx()].markers.len() + 1 } else { 1 }
+            s.session.begin_edit("Add Marker")
+            let _ = s.session.project.add_marker(t, "Marker $count", "", "amber") ?? 0
+            s.push_toast("Added Marker $count", "", .Success)
+        }
+        "edit.ripple" => {
+            if s.active_clip() is .Some(c) {
+                s.session.begin_edit("Ripple Delete ${c.name}")
+                if (s.session.project.remove_clip(c.id, true) ?? false) {
+                    s.session.selected_clip_id = .None
+                    s.push_toast("Ripple deleted ${c.name}", "", .Warning)
+                    s.refresh_preview()
+                }
+            }
+        }
+        "edit.undo" => {
+            if s.session.undo() is .Some(lbl) {
+                s.push_toast("Undid: $lbl", "", .Accent)
+                s.refresh_thumbs()
+                s.refresh_preview()
+            }
+        }
+        "edit.redo" => {
+            if s.session.redo() is .Some(lbl) {
+                s.push_toast("Redid: $lbl", "", .Accent)
+                s.refresh_thumbs()
+                s.refresh_preview()
+            }
+        }
+        "ws.edit" => { s.workspace_tab = 0; s.session.workspace = .Edit; s.center_tab = 0 }
+        "ws.color" => { s.workspace_tab = 1; s.session.workspace = .Color }
+        "ws.audio" => { s.workspace_tab = 2; s.session.workspace = .Audio; s.center_tab = 2 }
+        "ws.export" => { s.workspace_tab = 3; s.session.workspace = .Export }
+        "color.noir" => {
+            if s.active_clip() is .Some(c) {
+                s.session.begin_edit("Look Noir Mono")
+                c.grade = film_project.ColorGrade.from_preset(.NoirMono)
+                let _ = s.session.project.update_clip(move c) ?? false
+                s.push_toast("Applied Noir Mono look", "", .Accent)
+                s.refresh_preview()
+            }
+        }
+        "view.theme" => {
+            s.dark = !s.dark
+            s.theme = film_theme(s.dark)
+            s.refresh_preview()
+        }
+        _ => ()
+    }
+}
+
 /// Update model state in response to `msg`.
 pub fn apply_msg(mut s: Model, msg: Msg, mut cmds: ui.Cmds<Msg>) {
     match msg {
-        .WorkspaceTab { nav } => {
-            s.session.workspace = match nav.index {
+        .WorkspaceNav { nav } => {
+            let idx = nav.focus(mut cmds)
+            s.workspace_tab = idx
+            s.session.workspace = match idx {
                 1 => .Color
                 2 => .Audio
                 3 => .Export
                 _ => .Edit
             }
-            if nav.from_key { cmds.focus(nav.target) }
+            if idx == 2 { s.center_tab = 2 }
+            else if idx == 0 && s.center_tab == 2 { s.center_tab = 0 }
         }
+        .LeftTabNav { nav } => s.left_tab = nav.focus(mut cmds)
+        .CenterTabNav { nav } => s.center_tab = nav.focus(mut cmds)
+        .ToolGroup { event } => {
+            let items = tool_strip_items()
+            let spec = poraui.ToggleButtonGroup { selection_mode: .Single, required: true, orientation: .Vertical, icon_only: true, size: .Sm, radius: .Sm }
+            let _ = spec.apply(items.view_of(), mut s.tool_keys, event, mut cmds)
+            if event is .Toggle { index } {
+                s.tool = ToolKind.from_index(index)
+            }
+        }
+        .OpenModal { modal } => {
+            s.active_modal = modal
+            match modal {
+                .OpenProject => s.pending_disk_op = .Some(.ScanProjects { dir: s.browse_dir.clone() })
+                .ImportMedia => s.pending_disk_op = .Some(.ScanMedia { dir: s.browse_dir.clone() })
+                _ => ()
+            }
+        }
+        .CloseModal => s.active_modal = .None
+        .OpenPalette => {
+            s.active_modal = .None
+            s.palette.overlay.open = true
+        }
+        .PaletteEvent { event } => {
+            if s.palette.apply(event, mut cmds) is .Some(idx) {
+                if s.palette.data.item(idx) is .Some(it) {
+                    let key = it.key.clone()
+                    run_palette_command(mut s, key)
+                }
+            }
+        }
+        .SetNewProjName { text } => s.new_proj_name = text.clone()
+        .SetNewProjRes { preset } => s.new_proj_res = preset
+        .SetNewProjFps { preset } => s.new_proj_fps = preset
+        .SetNewProjSampleRate { preset } => s.new_proj_sr = preset
+        .ConfirmNewProject => {
+            let (w, h) = match s.new_proj_res {
+                1 => (1280u32, 720u32)
+                2 => (3840u32, 2160u32)
+                3 => (1080u32, 1920u32)
+                _ => (1920u32, 1080u32)
+            }
+            let fps = match s.new_proj_fps {
+                1 => film_time.FPS_29_97
+                2 => film_time.FPS_30
+                3 => film_time.FPS_60
+                _ => film_time.FPS_24
+            }
+            let sr: u32 = if s.new_proj_sr == 1 { 44100u32 } else { 48000u32 }
+            let pname = if s.new_proj_name.trim().is_empty() { "Untitled Film" } else { s.new_proj_name.trim() }
+            let settings = film_project.SequenceSettings { width: w, height: h, fps, drop_frame: fps.supports_drop_frame(), sample_rate: sr, channels: 2 }
+            s.session.project = film_project.Project.new(pname, settings)
+            s.session.history = film_project.History.new()
+            s.session.selected_clip_id = .None
+            s.session.dirty = false
+            s.selected_media_id = .None
+            s.active_modal = .None
+            s.push_toast("Created project \"$pname\"", "${w}×${h} · ${fps.label()}", .Success)
+            s.refresh_thumbs()
+            s.refresh_preview()
+        }
+        .SetBrowseDir { text } => s.browse_dir = text.clone()
+        .RefreshBrowse => {
+            match s.active_modal {
+                .OpenProject => s.pending_disk_op = .Some(.ScanProjects { dir: s.browse_dir.clone() })
+                .ImportMedia => s.pending_disk_op = .Some(.ScanMedia { dir: s.browse_dir.clone() })
+                _ => ()
+            }
+        }
+        .SetOpenPath { text } => s.open_path = text.clone()
+        .PickProjectFile { path } => s.open_path = path.clone()
+        .ConfirmOpenProject => {
+            s.active_modal = .None
+            s.pending_disk_op = .Some(.OpenProject { path: s.open_path.clone() })
+            s.push_toast("Opening project…", s.open_path.clone(), .Accent)
+        }
+        .SetSavePath { text } => s.save_path = text.clone()
+        .ConfirmSaveProject => {
+            s.active_modal = .None
+            s.pending_disk_op = .Some(.SaveProject { path: s.save_path.clone() })
+            s.push_toast("Saving project…", s.save_path.clone(), .Accent)
+        }
+        .SetImportPath { text } => s.import_path = text.clone()
+        .PickImportFile { path } => s.import_path = path.clone()
+        .ConfirmImportFile => {
+            s.active_modal = .None
+            s.pending_disk_op = .Some(.ImportMediaFile { path: s.import_path.clone() })
+            s.push_toast("Importing media…", s.import_path.clone(), .Accent)
+        }
+        .ToggleSnap => s.snap_enabled = !s.snap_enabled
+        .ToggleLinked => s.linked_selection = !s.linked_selection
+        .AdjustZoom { delta } => s.timeline_zoom = std.f32.clamp(s.timeline_zoom + delta, 0.5, 3.0)
         .ToggleTheme => {
             s.dark = !s.dark
-            s.theme = poraui.theme.Theme.skin(if s.dark { .Dark } else { .Light }, .Default)
+            s.theme = film_theme(s.dark)
+            s.refresh_preview()
         }
         .Undo => {
             if s.session.undo() is .Some(lbl) {
-                s.notice = "Undid: $lbl"
-                s.notice_color = .Accent
+                s.push_toast("Undid: $lbl", "", .Accent)
+                s.refresh_thumbs()
                 s.refresh_preview()
             }
         }
         .Redo => {
             if s.session.redo() is .Some(lbl) {
-                s.notice = "Redid: $lbl"
-                s.notice_color = .Accent
+                s.push_toast("Redid: $lbl", "", .Accent)
+                s.refresh_thumbs()
                 s.refresh_preview()
             }
         }
-        .PlayToggle => s.playing = !s.playing
+        .PlayToggle => {
+            s.playing = !s.playing
+            if s.playing && s.shuttle_speed == 0 { s.shuttle_speed = 1 }
+        }
+        .Shuttle { dir } => {
+            if dir == 0 {
+                s.playing = false
+                s.shuttle_speed = 0
+            } else {
+                s.shuttle_speed = std.num.clamp(dir, -2i64, 2i64)
+                s.playing = true
+            }
+        }
         .SeekStart => {
             let si = s.session.seq_idx()
             if s.session.project.sequences.len() > 0 {
                 s.session.project.sequences[si].playhead_tick = 0
+                s.playing = false
+                s.refresh_preview()
+            }
+        }
+        .SeekEnd => {
+            let si = s.session.seq_idx()
+            if s.session.project.sequences.len() > 0 {
+                let fps = s.session.settings().fps
+                s.session.project.sequences[si].playhead_tick = fps.tick_of(s.total_frames() - 1)
                 s.playing = false
                 s.refresh_preview()
             }
@@ -230,8 +766,7 @@ pub fn apply_msg(mut s: Model, msg: Msg, mut cmds: ui.Cmds<Msg>) {
                 let t = s.session.playhead()
                 s.session.project.sequences[si].mark_in = .Some(t)
                 let tc = film_time.format_timecode(t, s.session.settings().fps, s.session.settings().drop_frame)
-                s.notice = "Mark In set at $tc"
-                s.notice_color = .Accent
+                s.push_toast("Mark In set", tc, .Accent)
             }
         }
         .SetMarkOut => {
@@ -240,8 +775,7 @@ pub fn apply_msg(mut s: Model, msg: Msg, mut cmds: ui.Cmds<Msg>) {
                 let t = s.session.playhead()
                 s.session.project.sequences[si].mark_out = .Some(t)
                 let tc = film_time.format_timecode(t, s.session.settings().fps, s.session.settings().drop_frame)
-                s.notice = "Mark Out set at $tc"
-                s.notice_color = .Accent
+                s.push_toast("Mark Out set", tc, .Accent)
             }
         }
         .SplitAtPlayhead => {
@@ -250,13 +784,11 @@ pub fn apply_msg(mut s: Model, msg: Msg, mut cmds: ui.Cmds<Msg>) {
             let created = s.session.project.razor_all(t) ?? []
             if created.len() > 0 {
                 s.session.selected_clip_id = .Some(created[0])
-                s.notice = "Split ${created.len()} clip(s) at playhead"
-                s.notice_color = .Success
+                s.push_toast("Split ${created.len()} clip(s) at playhead", "", .Success)
                 s.refresh_preview()
             } else {
                 let _ = s.session.undo()
-                s.notice = "Move playhead inside a clip to split"
-                s.notice_color = .Warning
+                s.push_toast("Move playhead inside a clip to split", "", .Warning)
             }
         }
         .RippleDeleteSelected => {
@@ -265,8 +797,7 @@ pub fn apply_msg(mut s: Model, msg: Msg, mut cmds: ui.Cmds<Msg>) {
                 let ok = s.session.project.remove_clip(c.id, true) ?? false
                 if ok {
                     s.session.selected_clip_id = .None
-                    s.notice = "Ripple deleted ${c.name}"
-                    s.notice_color = .Warning
+                    s.push_toast("Ripple deleted ${c.name}", "", .Warning)
                     s.refresh_preview()
                 }
             }
@@ -277,8 +808,20 @@ pub fn apply_msg(mut s: Model, msg: Msg, mut cmds: ui.Cmds<Msg>) {
             s.session.begin_edit("Add Marker")
             let _ = s.session.project.add_marker(t, "Marker $count", "", "amber") ?? 0
             let tc = film_time.format_timecode(t, s.session.settings().fps, s.session.settings().drop_frame)
-            s.notice = "Added Marker $count at $tc"
-            s.notice_color = .Success
+            s.push_toast("Added Marker $count", tc, .Success)
+        }
+        .JumpToTick { tick } => {
+            let si = s.session.seq_idx()
+            if s.session.project.sequences.len() > 0 {
+                s.session.project.sequences[si].playhead_tick = tick
+                s.refresh_preview()
+            }
+        }
+        .SetBinSearch { text } => s.bin_search = text.clone()
+        .SelectMedia { media_id } => {
+            s.selected_media_id = .Some(media_id)
+            s.center_tab = 0
+            s.refresh_preview()
         }
         .AddGenerator { kind } => {
             s.session.begin_edit("Add ${kind.label()}")
@@ -298,12 +841,14 @@ pub fn apply_msg(mut s: Model, msg: Msg, mut cmds: ui.Cmds<Msg>) {
                 tone_hz: 329.63
             }
             let mid = s.session.project.add_media(move item)
+            s.selected_media_id = .Some(mid)
             let track = if kind.is_audio() { "A1" } else if kind == .Title { "V2" } else { "V1" }
             let start = s.session.playhead()
-            let cid = s.session.project.add_clip(track, mid, start, film_time.TICKS_PER_SECOND * 3, 0, if kind.is_audio() { "green" } else { "violet" }) ?? 0
+            let cid = s.session.project.add_clip(track, mid, start, film_time.TICKS_PER_SECOND * 3, 0, if kind.is_audio() { "green" } else { "blue" }) ?? 0
             if cid > 0 { s.session.selected_clip_id = .Some(cid) }
-            s.notice = "Added $name to $track"
-            s.notice_color = .Success
+            s.active_modal = .None
+            s.push_toast("Added $name to $track", "", .Success)
+            s.refresh_thumbs()
             s.refresh_preview()
         }
         .PlaceMedia { media_id } => {
@@ -312,11 +857,10 @@ pub fn apply_msg(mut s: Model, msg: Msg, mut cmds: ui.Cmds<Msg>) {
                 let track = if media.kind.is_audio() { "A1" } else if media.kind == .Title { "V2" } else { "V1" }
                 let start = s.session.playhead()
                 let dur = std.num.min(media.duration_ticks, film_time.TICKS_PER_SECOND * 3)
-                let cid = s.session.project.add_clip(track, media_id, start, dur, 0, if media.kind.is_audio() { "green" } else { "cyan" }) ?? 0
+                let cid = s.session.project.add_clip(track, media_id, start, dur, 0, if media.kind.is_audio() { "green" } else { "blue" }) ?? 0
                 if cid > 0 {
                     s.session.selected_clip_id = .Some(cid)
-                    s.notice = "Placed ${media.name} on $track"
-                    s.notice_color = .Success
+                    s.push_toast("Placed ${media.name} on $track", "", .Success)
                     s.refresh_preview()
                 }
             }
@@ -327,6 +871,7 @@ pub fn apply_msg(mut s: Model, msg: Msg, mut cmds: ui.Cmds<Msg>) {
                 let si = s.session.seq_idx()
                 let mid = c.start_tick + c.duration_ticks / 2
                 s.session.project.sequences[si].playhead_tick = mid
+                s.selected_media_id = .Some(c.media_id)
                 s.refresh_preview()
             }
         }
@@ -336,6 +881,13 @@ pub fn apply_msg(mut s: Model, msg: Msg, mut cmds: ui.Cmds<Msg>) {
                 let cur = s.session.project.sequences[si].video_tracks[index].visible
                 s.session.project.sequences[si].video_tracks[index].visible = !cur
                 s.refresh_preview()
+            }
+        }
+        .ToggleVideoTrackLock { index } => {
+            let si = s.session.seq_idx()
+            if s.session.project.sequences.len() > 0 && index < s.session.project.sequences[si].video_tracks.len() {
+                let cur = s.session.project.sequences[si].video_tracks[index].locked
+                s.session.project.sequences[si].video_tracks[index].locked = !cur
             }
         }
         .ToggleAudioTrackMute { index } => {
@@ -354,6 +906,13 @@ pub fn apply_msg(mut s: Model, msg: Msg, mut cmds: ui.Cmds<Msg>) {
                 s.refresh_preview()
             }
         }
+        .ToggleAudioTrackLock { index } => {
+            let si = s.session.seq_idx()
+            if s.session.project.sequences.len() > 0 && index < s.session.project.sequences[si].audio_tracks.len() {
+                let cur = s.session.project.sequences[si].audio_tracks[index].locked
+                s.session.project.sequences[si].audio_tracks[index].locked = !cur
+            }
+        }
         .SetAudioTrackVolume { index, db } => {
             let si = s.session.seq_idx()
             if s.session.project.sequences.len() > 0 && index < s.session.project.sequences[si].audio_tracks.len() {
@@ -368,11 +927,19 @@ pub fn apply_msg(mut s: Model, msg: Msg, mut cmds: ui.Cmds<Msg>) {
                 s.refresh_preview()
             }
         }
+        .ToggleFxGroup { group } => {
+            match group {
+                0 => s.fx_trans_open = !s.fx_trans_open
+                1 => s.fx_looks_open = !s.fx_looks_open
+                _ => s.fx_video_open = !s.fx_video_open
+            }
+        }
         .SetClipOpacity { value } => {
             if s.active_clip() is .Some(c) {
                 c.transform.opacity = std.num.clamp(value.to_f64(), 0.0, 1.0)
                 c.transform.opacity_keys = film_time.KeyTrack.new()
                 let _ = s.session.project.update_clip(move c) ?? false
+                s.session.dirty = true
                 s.refresh_preview()
             }
         }
@@ -380,6 +947,67 @@ pub fn apply_msg(mut s: Model, msg: Msg, mut cmds: ui.Cmds<Msg>) {
             if s.active_clip() is .Some(c) {
                 c.transform.scale = std.num.clamp(value.to_f64(), 0.25, 2.5)
                 let _ = s.session.project.update_clip(move c) ?? false
+                s.session.dirty = true
+                s.refresh_preview()
+            }
+        }
+        .SetClipPosX { value } => {
+            if s.active_clip() is .Some(c) {
+                c.transform.pos_x = std.num.clamp(value.to_f64(), -1.0, 1.0)
+                let _ = s.session.project.update_clip(move c) ?? false
+                s.session.dirty = true
+                s.refresh_preview()
+            }
+        }
+        .SetClipPosY { value } => {
+            if s.active_clip() is .Some(c) {
+                c.transform.pos_y = std.num.clamp(value.to_f64(), -1.0, 1.0)
+                let _ = s.session.project.update_clip(move c) ?? false
+                s.session.dirty = true
+                s.refresh_preview()
+            }
+        }
+        .SetClipRotation { value } => {
+            if s.active_clip() is .Some(c) {
+                c.transform.rotation_deg = std.num.clamp(value.to_f64(), -180.0, 180.0)
+                let _ = s.session.project.update_clip(move c) ?? false
+                s.session.dirty = true
+                s.refresh_preview()
+            }
+        }
+        .SetClipVignette { value } => {
+            if s.active_clip() is .Some(c) {
+                c.grade.enabled = true
+                c.grade.vignette = std.num.clamp(value.to_f64(), 0.0, 1.0)
+                let _ = s.session.project.update_clip(move c) ?? false
+                s.session.dirty = true
+                s.refresh_preview()
+            }
+        }
+        .SetClipBlur { value } => {
+            if s.active_clip() is .Some(c) {
+                c.grade.enabled = true
+                c.grade.blur = std.num.clamp(value.to_f64(), 0.0, 4.0)
+                let _ = s.session.project.update_clip(move c) ?? false
+                s.session.dirty = true
+                s.refresh_preview()
+            }
+        }
+        .SetClipSharpen { value } => {
+            if s.active_clip() is .Some(c) {
+                c.grade.enabled = true
+                c.grade.sharpen = std.num.clamp(value.to_f64(), 0.0, 1.0)
+                let _ = s.session.project.update_clip(move c) ?? false
+                s.session.dirty = true
+                s.refresh_preview()
+            }
+        }
+        .ToggleClipChromaKey => {
+            if s.active_clip() is .Some(c) {
+                c.grade.enabled = true
+                c.grade.chroma_key = !c.grade.chroma_key
+                let _ = s.session.project.update_clip(move c) ?? false
+                s.session.dirty = true
                 s.refresh_preview()
             }
         }
@@ -389,8 +1017,7 @@ pub fn apply_msg(mut s: Model, msg: Msg, mut cmds: ui.Cmds<Msg>) {
                 let dur = if kind == .None { 0 } else { s.session.settings().fps.tick_of(16) }
                 c.transition_in = film_project.ClipTransition { kind, duration_ticks: dur }
                 let _ = s.session.project.update_clip(move c) ?? false
-                s.notice = "Transition set to ${kind.label()}"
-                s.notice_color = .Accent
+                s.push_toast("Transition: ${kind.label()}", "", .Accent)
                 s.refresh_preview()
             }
         }
@@ -398,6 +1025,7 @@ pub fn apply_msg(mut s: Model, msg: Msg, mut cmds: ui.Cmds<Msg>) {
             if s.active_clip() is .Some(c) {
                 c.grade.enabled = !c.grade.enabled
                 let _ = s.session.project.update_clip(move c) ?? false
+                s.session.dirty = true
                 s.refresh_preview()
             }
         }
@@ -406,8 +1034,7 @@ pub fn apply_msg(mut s: Model, msg: Msg, mut cmds: ui.Cmds<Msg>) {
                 s.session.begin_edit("Look ${preset.label()}")
                 c.grade = film_project.ColorGrade.from_preset(preset)
                 let _ = s.session.project.update_clip(move c) ?? false
-                s.notice = "Applied look: ${preset.label()}"
-                s.notice_color = .Accent
+                s.push_toast("Applied look: ${preset.label()}", "", .Accent)
                 s.refresh_preview()
             }
         }
@@ -416,6 +1043,7 @@ pub fn apply_msg(mut s: Model, msg: Msg, mut cmds: ui.Cmds<Msg>) {
                 c.grade.enabled = true
                 c.grade.exposure = value.to_f64()
                 let _ = s.session.project.update_clip(move c) ?? false
+                s.session.dirty = true
                 s.refresh_preview()
             }
         }
@@ -424,6 +1052,7 @@ pub fn apply_msg(mut s: Model, msg: Msg, mut cmds: ui.Cmds<Msg>) {
                 c.grade.enabled = true
                 c.grade.contrast = value.to_f64()
                 let _ = s.session.project.update_clip(move c) ?? false
+                s.session.dirty = true
                 s.refresh_preview()
             }
         }
@@ -432,6 +1061,7 @@ pub fn apply_msg(mut s: Model, msg: Msg, mut cmds: ui.Cmds<Msg>) {
                 c.grade.enabled = true
                 c.grade.saturation = value.to_f64()
                 let _ = s.session.project.update_clip(move c) ?? false
+                s.session.dirty = true
                 s.refresh_preview()
             }
         }
@@ -440,6 +1070,16 @@ pub fn apply_msg(mut s: Model, msg: Msg, mut cmds: ui.Cmds<Msg>) {
                 c.grade.enabled = true
                 c.grade.temperature = value.to_f64()
                 let _ = s.session.project.update_clip(move c) ?? false
+                s.session.dirty = true
+                s.refresh_preview()
+            }
+        }
+        .SetTint { value } => {
+            if s.active_clip() is .Some(c) {
+                c.grade.enabled = true
+                c.grade.tint = value.to_f64()
+                let _ = s.session.project.update_clip(move c) ?? false
+                s.session.dirty = true
                 s.refresh_preview()
             }
         }
@@ -447,10 +1087,9 @@ pub fn apply_msg(mut s: Model, msg: Msg, mut cmds: ui.Cmds<Msg>) {
             if s.active_clip() is .Some(c) {
                 let v = value.to_f64()
                 c.grade.enabled = true
-                c.grade.lift_r = v
-                c.grade.lift_g = v
-                c.grade.lift_b = v
+                c.grade.lift_r = v; c.grade.lift_g = v; c.grade.lift_b = v
                 let _ = s.session.project.update_clip(move c) ?? false
+                s.session.dirty = true
                 s.refresh_preview()
             }
         }
@@ -458,10 +1097,9 @@ pub fn apply_msg(mut s: Model, msg: Msg, mut cmds: ui.Cmds<Msg>) {
             if s.active_clip() is .Some(c) {
                 let v = value.to_f64()
                 c.grade.enabled = true
-                c.grade.gamma_r = v
-                c.grade.gamma_g = v
-                c.grade.gamma_b = v
+                c.grade.gamma_r = v; c.grade.gamma_g = v; c.grade.gamma_b = v
                 let _ = s.session.project.update_clip(move c) ?? false
+                s.session.dirty = true
                 s.refresh_preview()
             }
         }
@@ -469,10 +1107,9 @@ pub fn apply_msg(mut s: Model, msg: Msg, mut cmds: ui.Cmds<Msg>) {
             if s.active_clip() is .Some(c) {
                 let v = value.to_f64()
                 c.grade.enabled = true
-                c.grade.gain_r = v
-                c.grade.gain_g = v
-                c.grade.gain_b = v
+                c.grade.gain_r = v; c.grade.gain_g = v; c.grade.gain_b = v
                 let _ = s.session.project.update_clip(move c) ?? false
+                s.session.dirty = true
                 s.refresh_preview()
             }
         }
@@ -481,8 +1118,7 @@ pub fn apply_msg(mut s: Model, msg: Msg, mut cmds: ui.Cmds<Msg>) {
                 s.session.begin_edit("Reset Color Grade")
                 c.grade = film_project.ColorGrade.neutral()
                 let _ = s.session.project.update_clip(move c) ?? false
-                s.notice = "Color grade reset"
-                s.notice_color = .Default
+                s.push_toast("Color grade reset", "", .Default)
                 s.refresh_preview()
             }
         }
@@ -492,51 +1128,140 @@ pub fn apply_msg(mut s: Model, msg: Msg, mut cmds: ui.Cmds<Msg>) {
                 0 => "target/export_frame.png"
                 1 => "target/export_frame.jpg"
                 2 => "target/export_frame.ffv1"
-                3 => "target/export_mix.wav"
-                4 => "target/export_cut.edl"
-                5 => "target/export_cut.fcpxml"
-                6 => "target/export_cut.otio"
+                3 => "target/export_seq"
+                4 => "target/export_mix.wav"
+                5 => "target/export_cut.edl"
+                6 => "target/export_cut.fcpxml"
+                7 => "target/export_cut.otio"
                 _ => "target/export_project.bfilm"
             }
         }
+        .SelectExportRes { preset } => s.export_res = preset
+        .SelectExportRange { mode } => s.export_range = mode
+        .SetExportQuality { quality } => s.export_quality = quality
         .SetExportPath { text } => s.export_path = text.clone()
         .TriggerExport => {
-            s.pending_export = true
-            s.notice = "Export queued -> ${s.export_path}"
-            s.notice_color = .Accent
+            s.active_modal = .None
+            s.pending_disk_op = .Some(.RunExport)
+            s.push_toast("Render queued", s.export_path.clone(), .Accent)
         }
-        .DismissNotice => s.notice = ""
+        .DismissToast { key } => {
+            let kept: Vec<poraui.Toast> = []
+            for item in s.toasts {
+                if item.key != key { kept.push(item.clone()) }
+            }
+            s.toasts = move kept
+        }
     }
 }
 
-/// Perform a queued disk export from the live window loop.
-pub fn run_pending_export(mut s: Model) -> bool needs { std.sys.Fs } {
-    if !s.pending_export { return false }
-    s.pending_export = false
-    let path = s.export_path.trim()
-    if path.is_empty() {
-        s.notice = "Export path cannot be empty"
-        s.notice_color = .Danger
-        return true
-    }
-    let res = try {
-        match s.export_format {
-            0 | 1 | 2 => s.session.execute("export.frame", "{\"path\":${std.json.encode(path)}}")?
-            3 => s.session.execute("export.audio", "{\"path\":${std.json.encode(path)}}")?
-            4 => s.session.execute("export.edl", "{\"path\":${std.json.encode(path)}}")?
-            5 => s.session.execute("export.fcpxml", "{\"path\":${std.json.encode(path)}}")?
-            6 => s.session.execute("export.otio", "{\"path\":${std.json.encode(path)}}")?
-            _ => s.session.execute("project.save", "{\"path\":${std.json.encode(path)}}")?
+/// Items for the far-left vertical PoraUI `toggle_button_group` timeline tool strip.
+pub fn tool_strip_items() -> Vec<poraui.Item> {
+    [
+        poraui.Item { key: "select", label: "Select Tool (V)", icon: .Some(.MousePointer2) }
+        poraui.Item { key: "razor", label: "Razor Tool (C)", icon: .Some(.Scissors) }
+        poraui.Item { key: "trim", label: "Trim Tool (B)", icon: .Some(.SlidersHorizontal) }
+        poraui.Item { key: "slip", label: "Slip Tool (Y)", icon: .Some(.Move) }
+        poraui.Item { key: "hand", label: "Hand Tool (H)", icon: .Some(.Layers) }
+        poraui.Item { key: "text", label: "Type Tool (T)", icon: .Some(.Type) }
+    ]
+}
+
+priv fn list_matching_files(dir: str, exts: [str]) -> Vec<str> needs { std.sys.Fs } {
+    let found: Vec<str> = []
+    let target = if dir.trim().is_empty() { "." } else { dir.trim() }
+    let entries = std.sys.Fs.list(target) ?? []
+    for entry in entries {
+        let lower = std.text.ascii_lower_str(entry.name)
+        let ok = for ext in exts {
+            if lower.ends_with(ext) { break true }
+        } else { false }
+        if ok {
+            found.push(std.path.join(target, entry.name))
+            if found.len() >= 12 { break }
         }
     }
-    match res {
-        .Ok(_) => {
-            s.notice = "Exported successfully -> $path"
-            s.notice_color = .Success
+    move found
+}
+
+/// Execute any queued host filesystem / project / media / export operation from the window loop.
+pub fn run_pending_disk_op(mut s: Model) -> bool needs { std.sys.Fs } {
+    let .Some(op) = s.pending_disk_op.take() else { return false }
+    match op {
+        .ScanProjects { dir } => {
+            s.browse_entries = list_matching_files(dir, [".bfilm", ".json"])
         }
-        .Err(film_engine.EngineError { detail }) => {
-            s.notice = "Export failed: $detail"
-            s.notice_color = .Danger
+        .ScanMedia { dir } => {
+            s.browse_entries = list_matching_files(dir, [".png", ".jpg", ".jpeg", ".bmp", ".wav"])
+        }
+        .OpenProject { path } => {
+            let clean = path.trim()
+            let res = try s.session.execute("project.open", "{\"path\":${std.json.encode(clean)}}")
+            match res {
+                .Ok(_) => {
+                    s.save_path = clean.clone()
+                    s.push_toast("Opened project", clean, .Success)
+                    s.refresh_thumbs()
+                    s.refresh_preview()
+                }
+                .Err(film_engine.EngineError { detail }) => {
+                    s.push_toast("Open failed", detail, .Danger)
+                }
+            }
+        }
+        .SaveProject { path } => {
+            let clean = path.trim()
+            let res = try s.session.execute("project.save", "{\"path\":${std.json.encode(clean)}}")
+            match res {
+                .Ok(_) => {
+                    s.session.dirty = false
+                    s.push_toast("Project saved", clean, .Success)
+                }
+                .Err(film_engine.EngineError { detail }) => {
+                    s.push_toast("Save failed", detail, .Danger)
+                }
+            }
+        }
+        .ImportMediaFile { path } => {
+            let clean = path.trim()
+            let lower = std.text.ascii_lower_str(clean)
+            let kind = if lower.ends_with(".wav") { "audio_wav" } else { "image_file" }
+            let name = std.path.file_name_view_in(std.path.host_flavor(), clean) ?? clean
+            let params = "{\"name\":${std.json.encode(name)},\"kind\":${std.json.encode(kind)},\"path\":${std.json.encode(clean)},\"seconds\":4.0}"
+            let res = try s.session.execute("media.add", params)
+            match res {
+                .Ok(_) => {
+                    s.push_toast("Imported $name", clean, .Success)
+                    s.refresh_thumbs()
+                    s.refresh_preview()
+                }
+                .Err(film_engine.EngineError { detail }) => {
+                    s.push_toast("Import failed", detail, .Danger)
+                }
+            }
+        }
+        .RunExport => {
+            let path = s.export_path.trim()
+            if path.is_empty() {
+                s.push_toast("Export failed", "Output path cannot be empty", .Danger)
+                return true
+            }
+            let (ew, eh) = export_dimensions(s)
+            let res = try {
+                match s.export_format {
+                    0 | 1 | 2 => s.session.execute("export.frame", "{\"path\":${std.json.encode(path)},\"width\":$ew,\"height\":$eh}")?
+                    3 => s.session.execute("export.sequence", "{\"dir\":${std.json.encode(path)},\"ext\":\"png\",\"start_frame\":0,\"end_frame\":24,\"width\":$ew,\"height\":$eh}")?
+                    4 => s.session.execute("export.audio", "{\"path\":${std.json.encode(path)}}")?
+                    5 => s.session.execute("export.edl", "{\"path\":${std.json.encode(path)}}")?
+                    6 => s.session.execute("export.fcpxml", "{\"path\":${std.json.encode(path)}}")?
+                    7 => s.session.execute("export.otio", "{\"path\":${std.json.encode(path)}}")?
+                    _ => s.session.execute("project.save", "{\"path\":${std.json.encode(path)}}")?
+                }
+            }
+            match res {
+                .Ok(_) => s.push_toast("Export complete", path, .Success)
+                .Err(film_engine.EngineError { detail }) => s.push_toast("Export failed", detail, .Danger)
+            }
         }
     }
     true

@@ -1,0 +1,352 @@
+/// Full-resolution GPU texture generators for Program/Source Monitors, Media Bin thumbnails,
+/// Phosphor-Green Luma Waveform Scope, Circular Vectorscope, RGB Color Wheels, and Audio Waveforms.
+namespace hfilm_ui
+
+/// Render a crisp 16:9 thumbnail (`THUMB_W x THUMB_H`) for any Media Bin item.
+/// Audio items render a dark broadcast tile with centered emerald/cyan waveform bars.
+pub fn render_media_thumbnail(item: film_project.MediaItem, w: u32, h: u32) -> film_render.FrameBuffer {
+    if item.kind.is_audio() {
+        let fb = film_render.FrameBuffer.black(w, h)
+        // Sleek dark slate audio card background (#121418).
+        for y in 0..h {
+            for x in 0..w {
+                fb.set_pixel(x, y, 18u8, 20u8, 24u8, 255u8)
+            }
+        }
+        // Centered audio waveform bars (FilmCraft-style icon bars).
+        let bars: u32 = 17
+        let cx = w / 2
+        let cy = h / 2
+        let step: u32 = std.num.max(3u32, w / 28)
+        let start_x = if cx > (bars * step) / 2 { cx - (bars * step) / 2 } else { 4u32 }
+        let seed = item.id.to_f64() * 1.7 + item.tone_hz * 0.01
+        for bi in 0..bars {
+            let u = (bi.to_f64() - (bars.to_f64() - 1.0) * 0.5) / ((bars.to_f64()) * 0.5)
+            let env = std.num.clamp(1.0 - u * u * 0.78, 0.15, 1.0)
+            let amp = (0.35 + 0.65 * std.f64.abs(std.f64.sin(bi.to_f64() * 1.35 + seed))) * env
+            let half_h = std.num.max(2u32, std.f64.round(amp * (h.to_f64() * 0.30)).to_u32())
+            let bx = start_x + bi * step
+            for dy in 0..(half_h * 2 + 1) {
+                let py = if cy + dy >= half_h { cy + dy - half_h } else { 0u32 }
+                if py < h {
+                    fb.set_pixel(bx, py, 108u8, 126u8, 144u8, 255u8)
+                    if bx + 1 < w { fb.set_pixel(bx + 1, py, 108u8, 126u8, 144u8, 255u8) }
+                }
+            }
+        }
+        return move fb
+    }
+    // Render video/title/generator preview at midpoint.
+    let tmp = film_project.Project.new("thumb")
+    let cloned = item.clone()
+    let mid = tmp.add_media(move cloned)
+    let dur = std.num.max(film_time.TICKS_PER_SECOND, item.duration_ticks)
+    let _ = tmp.add_clip("V1", mid, 0, dur, 0, "blue") ?? 0
+    film_render.render_frame_procedural(tmp, 0, dur / 2, w, h)
+}
+
+/// Render a high-density Phosphor-Green Luma Waveform Scope (`w x h`) from a rendered frame.
+pub fn render_luma_waveform_fb(src: film_render.FrameBuffer, w: u32, h: u32) -> film_render.FrameBuffer {
+    let fb = film_render.FrameBuffer.black(w, h)
+    if w < 8 || h < 8 || src.width == 0 || src.height == 0 { return move fb }
+    // Subtle dark scope floor (#070908) + 0 / 25 / 50 / 75 / 100 IRE horizontal graticule lines.
+    for y in 0..h {
+        let is_grid = y == 6 || y == h - 7 || y == h / 2 || y == h / 4 || y == (h * 3) / 4
+        for x in 0..w {
+            if is_grid {
+                fb.set_pixel(x, y, 28u8, 42u8, 34u8, 255u8)
+            } else {
+                fb.set_pixel(x, y, 8u8, 10u8, 10u8, 255u8)
+            }
+        }
+    }
+    // Accumulate luminance trace with phosphor green intensity.
+    let usable_h = (h - 12).to_f64()
+    let sx_step = std.num.max(1u32, src.width / w)
+    let sy_step = std.num.max(1u32, src.height / 96)
+    for x in 0..w {
+        let sx = std.num.min(src.width - 1, (x.to_u64() * src.width.to_u64() / w.to_u64()).to_u32())
+        let sy: u32 = 0
+        while sy < src.height {
+            let px = src.pixel_at(sx, sy)
+            let luma = (0.2126 * px[0].to_f64() + 0.7152 * px[1].to_f64() + 0.0722 * px[2].to_f64()) / 255.0
+            let py = (h - 6).to_i64() - std.f64.round(std.num.clamp(luma, 0.0, 1.0) * usable_h).to_i64()
+            let py_u = std.num.clamp(py, 2i64, (h - 3).to_i64()).to_u32()
+            let cur = fb.pixel_at(x, py_u)
+            let nr = std.num.min(180u32, cur[0].to_u32() + 18u32).to_u8()
+            let ng = std.num.min(255u32, cur[1].to_u32() + 56u32).to_u8()
+            let nb = std.num.min(170u32, cur[2].to_u32() + 24u32).to_u8()
+            fb.set_pixel(x, py_u, nr, ng, nb, 255u8)
+            if sx_step > 1 && py_u + 1 < h {
+                let c2 = fb.pixel_at(x, py_u + 1)
+                fb.set_pixel(x, py_u + 1, std.num.min(140u32, c2[0].to_u32() + 8u32).to_u8(), std.num.min(235u32, c2[1].to_u32() + 28u32).to_u8(), std.num.min(120u32, c2[2].to_u32() + 10u32).to_u8(), 255u8)
+            }
+            sy += sy_step
+        }
+    }
+    move fb
+}
+
+/// Render a circular Vectorscope (`size x size`) with skin-tone line, graticule ring, and chroma trace.
+pub fn render_vectorscope_fb(src: film_render.FrameBuffer, size: u32, dark: bool) -> film_render.FrameBuffer {
+    let fb = film_render.FrameBuffer.black(size, size)
+    if size < 16 { return move fb }
+    let bg_r: u8 = if dark { 28u8 } else { 244u8 }
+    let bg_g: u8 = if dark { 30u8 } else { 246u8 }
+    let bg_b: u8 = if dark { 34u8 } else { 249u8 }
+    let c = size.to_f64() * 0.5
+    let rad = c - 3.0
+    for y in 0..size {
+        for x in 0..size {
+            let dx = x.to_f64() - c
+            let dy = y.to_f64() - c
+            let d = std.f64.sqrt(dx * dx + dy * dy)
+            if d > rad + 1.0 {
+                fb.set_pixel(x, y, bg_r, bg_g, bg_b, 255u8)
+            } else if d > rad - 1.0 {
+                fb.set_pixel(x, y, 52u8, 60u8, 68u8, 255u8)
+            } else {
+                let on_axis = std.f64.abs(dx) < 0.7 || std.f64.abs(dy) < 0.7
+                let on_ring = std.f64.abs(d - rad * 0.5) < 0.7
+                // Skin-tone I-line (~123 degrees, upper-left quadrant).
+                let on_skin = dx < 0.0 && dy < 0.0 && std.f64.abs(dx * 0.84 - dy * 0.54) < 0.85
+                if on_skin {
+                    fb.set_pixel(x, y, 56u8, 44u8, 30u8, 255u8)
+                } else if on_axis || on_ring {
+                    fb.set_pixel(x, y, 24u8, 32u8, 30u8, 255u8)
+                } else {
+                    fb.set_pixel(x, y, 7u8, 9u8, 10u8, 255u8)
+                }
+            }
+        }
+    }
+    if src.width == 0 || src.height == 0 { return move fb }
+    let sx_step = std.num.max(1u32, src.width / 80)
+    let sy_step = std.num.max(1u32, src.height / 45)
+    let sy: u32 = 0
+    while sy < src.height {
+        let sx: u32 = 0
+        while sx < src.width {
+            let px = src.pixel_at(sx, sy)
+            let rf = px[0].to_f64() / 255.0
+            let gf = px[1].to_f64() / 255.0
+            let bf = px[2].to_f64() / 255.0
+            let cb = -0.168736 * rf - 0.331264 * gf + 0.5 * bf
+            let cr = 0.5 * rf - 0.418688 * gf - 0.081312 * bf
+            let vx = std.f64.round(c + cb * rad * 1.65).to_i64()
+            let vy = std.f64.round(c - cr * rad * 1.65).to_i64()
+            if vx >= 2 && vy >= 2 && vx < size.to_i64() - 2 && vy < size.to_i64() - 2 {
+                let ux = vx.to_u32()
+                let uy = vy.to_u32()
+                let cur = fb.pixel_at(ux, uy)
+                fb.set_pixel(
+                    ux, uy,
+                    std.num.min(200u32, cur[0].to_u32() + 34u32).to_u8(),
+                    std.num.min(255u32, cur[1].to_u32() + 82u32).to_u8(),
+                    std.num.min(185u32, cur[2].to_u32() + 42u32).to_u8(),
+                    255u8
+                )
+            }
+            sx += sx_step
+        }
+        sy += sy_step
+    }
+    move fb
+}
+
+priv fn hsv_to_rgb_u8(h_deg: f64, s: f64, v: f64) -> [u8; 3] {
+    let h = ((h_deg % 360.0) + 360.0) % 360.0
+    let c = v * s
+    let x = c * (1.0 - std.f64.abs(((h / 60.0) % 2.0) - 1.0))
+    let m = v - c
+    let (rf, gf, bf): (f64, f64, f64) = if h < 60.0 { (c, x, 0.0) }
+        else if h < 120.0 { (x, c, 0.0) }
+        else if h < 180.0 { (0.0, c, x) }
+        else if h < 240.0 { (0.0, x, c) }
+        else if h < 300.0 { (x, 0.0, c) }
+        else { (c, 0.0, x) }
+    [
+        std.num.clamp((rf + m) * 255.0, 0.0, 255.0).to_u8()
+        std.num.clamp((gf + m) * 255.0, 0.0, 255.0).to_u8()
+        std.num.clamp((bf + m) * 255.0, 0.0, 255.0).to_u8()
+    ]
+}
+
+/// Render an antialiased Lumetri-style Color Wheel (`size x size`) with rainbow hue ring,
+/// dark inner dial, center `+` crosshair, and white puck at `(dx, dy)` in `-1..+1`.
+pub fn render_color_wheel_fb(size: u32, dx_norm: f64, dy_norm: f64, dark: bool) -> film_render.FrameBuffer {
+    let fb = film_render.FrameBuffer.black(size, size)
+    let bg_r: u8 = if dark { 28u8 } else { 244u8 }
+    let bg_g: u8 = if dark { 30u8 } else { 246u8 }
+    let bg_b: u8 = if dark { 34u8 } else { 249u8 }
+    let dial_r: u8 = if dark { 18u8 } else { 224u8 }
+    let dial_g: u8 = if dark { 20u8 } else { 228u8 }
+    let dial_b: u8 = if dark { 24u8 } else { 235u8 }
+    let c = size.to_f64() * 0.5
+    let r_outer = c - 2.0
+    let r_inner = r_outer * 0.76
+    let puck_x = c + std.num.clamp(dx_norm, -0.75, 0.75) * (r_inner * 0.75)
+    let puck_y = c + std.num.clamp(dy_norm, -0.75, 0.75) * (r_inner * 0.75)
+
+    for y in 0..size {
+        for x in 0..size {
+            let px = x.to_f64() + 0.5 - c
+            let py = y.to_f64() + 0.5 - c
+            let d = std.f64.sqrt(px * px + py * py)
+            if d > r_outer + 0.8 {
+                fb.set_pixel(x, y, bg_r, bg_g, bg_b, 255u8)
+            } else if d >= r_inner - 0.6 {
+                let ang = std.f64.atan2(py, px) * (180.0 / 3.141592653589793)
+                let rgb = hsv_to_rgb_u8(ang + 360.0, 0.92, 0.95)
+                let aa_out = std.num.clamp(r_outer + 0.8 - d, 0.0, 1.0)
+                let aa_in = std.num.clamp(d - (r_inner - 0.6), 0.0, 1.0)
+                let k = aa_out * aa_in
+                let base_r = if d > (r_outer + r_inner) * 0.5 { bg_r } else { dial_r }
+                let base_g = if d > (r_outer + r_inner) * 0.5 { bg_g } else { dial_g }
+                let base_b = if d > (r_outer + r_inner) * 0.5 { bg_b } else { dial_b }
+                fb.set_pixel(
+                    x, y,
+                    std.num.clamp(rgb[0].to_f64() * k + base_r.to_f64() * (1.0 - k), 0.0, 255.0).to_u8(),
+                    std.num.clamp(rgb[1].to_f64() * k + base_g.to_f64() * (1.0 - k), 0.0, 255.0).to_u8(),
+                    std.num.clamp(rgb[2].to_f64() * k + base_b.to_f64() * (1.0 - k), 0.0, 255.0).to_u8(),
+                    255u8
+                )
+            } else {
+                // Subtle center crosshair + dial surface.
+                let on_cross = (std.f64.abs(px) < 0.7 && std.f64.abs(py) < 6.0)
+                    || (std.f64.abs(py) < 0.7 && std.f64.abs(px) < 6.0)
+                if on_cross {
+                    fb.set_pixel(x, y, 130u8, 138u8, 152u8, 255u8)
+                } else {
+                    fb.set_pixel(x, y, dial_r, dial_g, dial_b, 255u8)
+                }
+            }
+            // Crisp white indicator ring at puck position.
+            let pd = std.f64.sqrt((x.to_f64() + 0.5 - puck_x) * (x.to_f64() + 0.5 - puck_x) + (y.to_f64() + 0.5 - puck_y) * (y.to_f64() + 0.5 - puck_y))
+            if pd >= 3.2 && pd <= 5.0 {
+                fb.set_pixel(x, y, 245u8, 248u8, 252u8, 255u8)
+            }
+        }
+    }
+    move fb
+}
+
+/// Render a detailed broadcast audio clip waveform strip (`w x h`) for timeline audio tracks.
+pub fn render_audio_waveform_fb(w: u32, h: u32, seed: f64, is_music: bool) -> film_render.FrameBuffer {
+    let fb = film_render.FrameBuffer.black(w, h)
+    let bg_r: u8 = if is_music { 42u8 } else { 32u8 }
+    let bg_g: u8 = if is_music { 86u8 } else { 78u8 }
+    let bg_b: u8 = if is_music { 44u8 } else { 102u8 }
+    let fg_r: u8 = if is_music { 112u8 } else { 118u8 }
+    let fg_g: u8 = if is_music { 196u8 } else { 196u8 }
+    let fg_b: u8 = if is_music { 232u8 } else { 244u8 }
+
+    for x in 0..w {
+        let u = x.to_f64() / std.num.max(1.0, w.to_f64())
+        let beat = 0.45 + 0.55 * std.f64.abs(std.f64.sin(u * 26.0 + seed))
+        let detail = 0.55 + 0.45 * std.f64.abs(std.f64.sin(u * 131.0 + seed * 2.3) * std.f64.cos(u * 73.0 - seed))
+        let env = std.num.clamp(u * 12.0, 0.25, 1.0) * std.num.clamp((1.0 - u) * 18.0, 0.35, 1.0)
+        let amp = std.num.clamp(beat * detail * env * 0.88, 0.08, 0.92)
+        let bar_h = std.f64.round(amp * (h.to_f64() - 3.0)).to_u32()
+        let top_y = if h > bar_h { h - bar_h } else { 0u32 }
+        for y in 0..h {
+            if y >= top_y {
+                fb.set_pixel(x, y, fg_r, fg_g, fg_b, 255u8)
+            } else {
+                fb.set_pixel(x, y, bg_r, bg_g, bg_b, 255u8)
+            }
+        }
+    }
+    move fb
+}
+
+/// Upload all rendered framebuffers in `Model` onto `sh` (used by headless `--snap` capture).
+pub fn upload_all_textures(mut s: Model, mut sh: ui.Window) needs { ui.WindowHost } {
+    if !s.monitor_image.is_none() { sh.release_image(s.monitor_image) }
+    if !s.source_image.is_none() { sh.release_image(s.source_image) }
+    if !s.luma_scope_image.is_none() { sh.release_image(s.luma_scope_image) }
+    if !s.vectorscope_image.is_none() { sh.release_image(s.vectorscope_image) }
+    if !s.wheel_lift_image.is_none() { sh.release_image(s.wheel_lift_image) }
+    if !s.wheel_gamma_image.is_none() { sh.release_image(s.wheel_gamma_image) }
+    if !s.wheel_gain_image.is_none() { sh.release_image(s.wheel_gain_image) }
+    if !s.wave_a1_image.is_none() { sh.release_image(s.wave_a1_image) }
+    if !s.wave_a2_image.is_none() { sh.release_image(s.wave_a2_image) }
+    for old_id in s.thumb_images {
+        if !old_id.is_none() { sh.release_image(old_id) }
+    }
+    s.thumb_images = []
+
+    s.monitor_image = sh.upload_image(s.preview.rgba, s.preview.width.to_u64(), s.preview.height.to_u64())
+    s.source_image = sh.upload_image(s.source_preview.rgba, s.source_preview.width.to_u64(), s.source_preview.height.to_u64())
+    s.luma_scope_image = sh.upload_image(s.luma_scope_fb.rgba, s.luma_scope_fb.width.to_u64(), s.luma_scope_fb.height.to_u64())
+    s.vectorscope_image = sh.upload_image(s.vectorscope_fb.rgba, s.vectorscope_fb.width.to_u64(), s.vectorscope_fb.height.to_u64())
+    s.wheel_lift_image = sh.upload_image(s.wheel_lift_fb.rgba, s.wheel_lift_fb.width.to_u64(), s.wheel_lift_fb.height.to_u64())
+    s.wheel_gamma_image = sh.upload_image(s.wheel_gamma_fb.rgba, s.wheel_gamma_fb.width.to_u64(), s.wheel_gamma_fb.height.to_u64())
+    s.wheel_gain_image = sh.upload_image(s.wheel_gain_fb.rgba, s.wheel_gain_fb.width.to_u64(), s.wheel_gain_fb.height.to_u64())
+    s.wave_a1_image = sh.upload_image(s.wave_a1_fb.rgba, s.wave_a1_fb.width.to_u64(), s.wave_a1_fb.height.to_u64())
+    s.wave_a2_image = sh.upload_image(s.wave_a2_fb.rgba, s.wave_a2_fb.width.to_u64(), s.wave_a2_fb.height.to_u64())
+    for i in 0..s.thumb_fbs.len() {
+        let fb = s.thumb_fbs[i].clone()
+        s.thumb_images.push(sh.upload_image(fb.rgba, fb.width.to_u64(), fb.height.to_u64()))
+    }
+    s.frame_dirty = false
+    s.thumbs_dirty = false
+}
+
+/// Queue all dirty framebuffers into `ui_debug.Wish` for live interactive / `--debug` window turns.
+pub fn queue_dirty_textures(mut s: Model, mut wish: ui_debug.Wish) {
+    if s.stale_images.len() > 0 {
+        for old_id in s.stale_images { wish.release.push(old_id) }
+        s.stale_images = []
+    }
+    if s.frame_dirty {
+        s.frame_dirty = false
+        s.pending_upload_kind = 1
+        wish.images.push(ui_debug.Pixels { rgba: s.preview.rgba.clone(), wide: s.preview.width.to_u64(), high: s.preview.height.to_u64() })
+        wish.images.push(ui_debug.Pixels { rgba: s.source_preview.rgba.clone(), wide: s.source_preview.width.to_u64(), high: s.source_preview.height.to_u64() })
+        wish.images.push(ui_debug.Pixels { rgba: s.luma_scope_fb.rgba.clone(), wide: s.luma_scope_fb.width.to_u64(), high: s.luma_scope_fb.height.to_u64() })
+        wish.images.push(ui_debug.Pixels { rgba: s.vectorscope_fb.rgba.clone(), wide: s.vectorscope_fb.width.to_u64(), high: s.vectorscope_fb.height.to_u64() })
+        wish.images.push(ui_debug.Pixels { rgba: s.wheel_lift_fb.rgba.clone(), wide: s.wheel_lift_fb.width.to_u64(), high: s.wheel_lift_fb.height.to_u64() })
+        wish.images.push(ui_debug.Pixels { rgba: s.wheel_gamma_fb.rgba.clone(), wide: s.wheel_gamma_fb.width.to_u64(), high: s.wheel_gamma_fb.height.to_u64() })
+        wish.images.push(ui_debug.Pixels { rgba: s.wheel_gain_fb.rgba.clone(), wide: s.wheel_gain_fb.width.to_u64(), high: s.wheel_gain_fb.height.to_u64() })
+        wish.images.push(ui_debug.Pixels { rgba: s.wave_a1_fb.rgba.clone(), wide: s.wave_a1_fb.width.to_u64(), high: s.wave_a1_fb.height.to_u64() })
+        wish.images.push(ui_debug.Pixels { rgba: s.wave_a2_fb.rgba.clone(), wide: s.wave_a2_fb.width.to_u64(), high: s.wave_a2_fb.height.to_u64() })
+        for i in 0..s.thumb_fbs.len() {
+            let fb = s.thumb_fbs[i].clone()
+            wish.images.push(ui_debug.Pixels { rgba: fb.rgba, wide: fb.width.to_u64(), high: fb.height.to_u64() })
+        }
+        s.thumbs_dirty = false
+    }
+}
+
+/// Apply newly uploaded `ui.ImageId`s returned in `ui_debug.News.images`.
+pub fn apply_uploaded_textures(mut s: Model, images: Vec<ui.ImageId>) -> bool {
+    if images.len() < 9 { return false }
+    if !s.monitor_image.is_none() { s.stale_images.push(s.monitor_image) }
+    if !s.source_image.is_none() { s.stale_images.push(s.source_image) }
+    if !s.luma_scope_image.is_none() { s.stale_images.push(s.luma_scope_image) }
+    if !s.vectorscope_image.is_none() { s.stale_images.push(s.vectorscope_image) }
+    if !s.wheel_lift_image.is_none() { s.stale_images.push(s.wheel_lift_image) }
+    if !s.wheel_gamma_image.is_none() { s.stale_images.push(s.wheel_gamma_image) }
+    if !s.wheel_gain_image.is_none() { s.stale_images.push(s.wheel_gain_image) }
+    if !s.wave_a1_image.is_none() { s.stale_images.push(s.wave_a1_image) }
+    if !s.wave_a2_image.is_none() { s.stale_images.push(s.wave_a2_image) }
+    for old_id in s.thumb_images {
+        if !old_id.is_none() { s.stale_images.push(old_id) }
+    }
+    s.monitor_image = images[0]
+    s.source_image = images[1]
+    s.luma_scope_image = images[2]
+    s.vectorscope_image = images[3]
+    s.wheel_lift_image = images[4]
+    s.wheel_gamma_image = images[5]
+    s.wheel_gain_image = images[6]
+    s.wave_a1_image = images[7]
+    s.wave_a2_image = images[8]
+    s.thumb_images = []
+    for i in 9..images.len() {
+        s.thumb_images.push(images[i])
+    }
+    s.pending_upload_kind = 0
+    true
+}

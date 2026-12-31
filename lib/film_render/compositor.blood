@@ -114,12 +114,15 @@ priv fn composite_layer(
     let scale = tr.scale_at(local_tick)
     let off_x = tr.pos_x_at(local_tick) * dst.width.to_f64()
     let off_y = tr.pos_y_at(local_tick) * dst.height.to_f64()
+    let rot_rad = tr.rotation_deg * (3.141592653589793 / 180.0)
+    let cos_r = std.f64.cos(-rot_rad)
+    let sin_r = std.f64.sin(-rot_rad)
     let cx = dst.width.to_f64() * 0.5
     let cy = dst.height.to_f64() * 0.5
     let w = dst.width.to_u64()
     let h = dst.height.to_u64()
     let inv_scale = if scale > 0.001 { 1.0 / scale } else { 1.0 }
-    let identity_xform = std.f64.abs(scale - 1.0) < 0.0005 && std.f64.abs(off_x) < 0.25 && std.f64.abs(off_y) < 0.25
+    let identity_xform = std.f64.abs(scale - 1.0) < 0.0005 && std.f64.abs(off_x) < 0.25 && std.f64.abs(off_y) < 0.25 && std.f64.abs(tr.rotation_deg) < 0.05
 
     for y in 0..h {
         let ny = y.to_f64() / std.num.max(1.0, (h - 1).to_f64())
@@ -138,12 +141,16 @@ priv fn composite_layer(
             let sx_i: i64 = if identity_xform {
                 x.to_i64()
             } else {
-                std.f64.round((x.to_f64() - cx - off_x) * inv_scale + cx).to_i64()
+                let dx = (x.to_f64() - cx - off_x) * inv_scale
+                let dy = (y.to_f64() - cy - off_y) * inv_scale
+                std.f64.round(dx * cos_r - dy * sin_r + cx).to_i64()
             }
             let sy_i: i64 = if identity_xform {
                 y.to_i64()
             } else {
-                std.f64.round((y.to_f64() - cy - off_y) * inv_scale + cy).to_i64()
+                let dx = (x.to_f64() - cx - off_x) * inv_scale
+                let dy = (y.to_f64() - cy - off_y) * inv_scale
+                std.f64.round(dx * sin_r + dy * cos_r + cy).to_i64()
             }
             if sx_i < 0 || sy_i < 0 || sx_i >= src.width.to_i64() || sy_i >= src.height.to_i64() { continue }
             let si = (sy_i.to_u64() * src.width.to_u64() + sx_i.to_u64()) * 4

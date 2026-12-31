@@ -199,6 +199,16 @@ pub struct ColorGrade {
     pub lut_cube: str = ""
     /// Blend intensity for `lut_cube` (`0.0..1.0`).
     pub lut_intensity: f64 = 1.0
+    /// Edge vignette darkening (`0.0..1.0`).
+    pub vignette: f64 = 0.0
+    /// Spatial box blur strength (`0.0..4.0` px).
+    pub blur: f64 = 0.0
+    /// Unsharp mask clarity (`0.0..1.0`).
+    pub sharpen: f64 = 0.0
+    /// Enable green/blue chroma key transparency matte.
+    pub chroma_key: bool = false
+    /// Chroma key sensitivity (`0.05..0.60`).
+    pub chroma_tolerance: f64 = 0.25
 }
 
 pub fn ColorGrade.neutral() -> ColorGrade { ColorGrade {} }
@@ -244,6 +254,10 @@ pub fn ColorGrade.is_active(g: ColorGrade) -> bool {
         || std.f64.abs(g.gain_r - 1.0) > 0.0001 || std.f64.abs(g.gain_g - 1.0) > 0.0001 || std.f64.abs(g.gain_b - 1.0) > 0.0001
         || g.curve.len() >= 2
         || !g.lut_cube.is_empty()
+        || g.vignette > 0.001
+        || g.blur > 0.01
+        || g.sharpen > 0.001
+        || g.chroma_key
 }
 
 /// Spatial transform and opacity with optional keyframe tracks (ticks relative to clip start).
@@ -255,6 +269,8 @@ pub struct Transform {
     pub pos_y: f64 = 0.0
     /// Uniform/horizontal scale (`1.0` = 100%).
     pub scale: f64 = 1.0
+    /// Clockwise rotation in degrees (`-180.0..+180.0`).
+    pub rotation_deg: f64 = 0.0
     /// Opacity (`0.0..1.0`).
     pub opacity: f64 = 1.0
     pub opacity_keys: film_time.KeyTrack = film_time.KeyTrack {}

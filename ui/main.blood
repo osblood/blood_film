@@ -1,4 +1,4 @@
-/// `hfilm_ui` entry point: native GPU NLE window with `--scene`/`--snap` capture (`poraui.capture`)
+/// `hfilm_ui` entry point: native GPU NLE window with GPU-textured `--scene`/`--snap` capture
 /// and live `--debug` window automation (`ui_debug.run_with_window`).
 /// Headless RPC server & CLI live in `server/` (`hfilm`).
 namespace hfilm_ui
@@ -25,15 +25,9 @@ pub fn main() -> u8 {
     provide { std.sys.Host, ui.WindowHost, std.tasks.PoolTasks } {
         let args = std.os.args()
 
-        // 1. Headless PoraUI scene capture (`--scene`, `--snap`, `--strip`, `--list-scenes`).
+        // 1. Headless GPU-textured scene capture (`--scene`, `--snap`, `--strip`, `--list-scenes`).
         if wants_capture(args) {
-            return poraui.capture.command_themed<Model, Msg>(
-                "Blood Film",
-                SCENES,
-                { _ => poraui.capture.Size { width: 1280, height: 820 } },
-                { m => .Some(m.dark) },
-                { o => scene(o.scene, o.dark) }
-            )
+            return run_capture()
         }
 
         // 2. Standard Hero window flags (`--help`, `--version`, `--info`, `--start --debug`, ...).
@@ -41,13 +35,13 @@ pub fn main() -> u8 {
             name: "hfilm_ui"
             version: VERSION
             line: "Blood Film native GPU desktop studio (PoraUI)"
-            own: "\nOptions:\n  --project <file.bfilm>  open a .bfilm or .json project on launch\n  --list-scenes           list headless capture scenes\n  --scene <name> --snap <out.png>  capture a deterministic scene PNG\n"
+            own: "\nOptions:\n  --project <file.bfilm>  open a .bfilm or .json project on launch\n  --list-scenes           list headless capture scenes\n  --scene <name> --snap <out.png>  capture a deterministic GPU-textured PNG\n"
             serves: false
             window: true
         }
         if command_line.standard(about, args) is .Some(code) { return code }
 
-        // 3. Open native GPU NLE window with `--debug` support and live RGBA frame uploads.
+        // 3. Open native GPU NLE window with `--debug` support and live GPU texture uploads.
         let watch = rpcbin.stop_signals() catch { e => {
             std.sys.Stdio.eprintln("signals: ${e.kind}")
             return 1
@@ -76,12 +70,10 @@ pub fn main() -> u8 {
             { mut s, move msg, move cmds => { ui.App.on(mut s, msg, mut cmds); cmds } },
             { mut s, move news =>
                 let changed = false
-                if news.images.len() > 0 {
-                    if !s.monitor_image.is_none() { s.stale_image = .Some(s.monitor_image) }
-                    s.monitor_image = news.images[0]
+                if news.images.len() > 0 && apply_uploaded_textures(mut s, news.images) {
                     changed = true
                 }
-                if run_pending_export(mut s) { changed = true }
+                if run_pending_disk_op(mut s) { changed = true }
                 if s.playing {
                     let now = std.perf.now_ns()
                     let step_ns = (1_000_000_000.0 / s.session.settings().fps.to_f64()).to_u64()
@@ -90,24 +82,16 @@ pub fn main() -> u8 {
                         let si = s.session.seq_idx()
                         let fps = s.session.settings().fps
                         let max_t = fps.tick_of(s.total_frames())
-                        let next = s.session.playhead() + fps.frame_duration()
-                        s.session.project.sequences[si].playhead_tick = if next >= max_t { 0 } else { next }
+                        let delta_frames = if s.shuttle_speed == 0 { 1i64 } else { s.shuttle_speed }
+                        let raw_next = s.session.playhead() + fps.tick_of(delta_frames)
+                        let next = if raw_next >= max_t { 0i64 } else if raw_next < 0i64 { max_t - fps.frame_duration() } else { raw_next }
+                        s.session.project.sequences[si].playhead_tick = next
                         s.refresh_preview()
                         changed = true
                     }
                 }
                 let wish = ui_debug.Wish {}
-                if s.stale_image.take() is .Some(old_id) {
-                    wish.release.push(old_id)
-                }
-                if s.frame_dirty {
-                    s.frame_dirty = false
-                    wish.images.push(ui_debug.Pixels {
-                        rgba: s.preview.rgba.clone()
-                        wide: s.preview.width.to_u64()
-                        high: s.preview.height.to_u64()
-                    })
-                }
+                queue_dirty_textures(mut s, mut wish)
                 if s.dark != prev_dark {
                     prev_dark = s.dark
                     wish.theme = .Some(if s.dark { .Dark } else { .Light })

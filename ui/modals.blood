@@ -1,0 +1,215 @@
+/// Native PoraUI overlays: New Project, Open Project, Save As, Import Media, and Export modals
+/// (`poraui.modal`), searchable Command Palette (`poraui.command_palette`), and Toasts (`poraui.toast_region`).
+namespace hfilm_ui
+
+/// Render any active PoraUI modal, command palette, and floating toast region on top of the root stack.
+pub fn draw_overlays(s: Model, mut v: ui.View<Msg>) {
+    let t = s.theme
+    match s.active_modal {
+        .NewProject => draw_new_project_modal(s, mut v)
+        .OpenProject => draw_open_project_modal(s, mut v)
+        .SaveProject => draw_save_project_modal(s, mut v)
+        .ImportMedia => draw_import_media_modal(s, mut v)
+        .ExportModal => draw_export_modal(s, mut v)
+        .None => ()
+    }
+    poraui.command_palette(
+        mut v, "cmd_palette", s.palette, t,
+        poraui.Picker { width: 520.0, rows: 8, row_height: 44.0 }
+    ) { move event => .PaletteEvent { event } }
+
+    poraui.toast_region(mut v, "toasts", s.toasts.view_of(), t) { key => .DismissToast { key: key.clone() } }
+}
+
+priv fn draw_new_project_modal(s: Model, mut v: ui.View<Msg>) {
+    let t = s.theme
+    poraui.modal(
+        mut v, "modal_new", "New Project", t,
+        poraui.Panel { width: 480.0, header_icon: .Some(.Film), padding: 20.0, gap: 14.0 },
+        .CloseModal
+    ) { mut v =>
+        poraui.field(mut v, "name_field", "Project Name", true, t) { mut v =>
+            poraui.input(mut v, "name_in", "Enter project title…", s.new_proj_name, t, poraui.Input { size: .Sm }) { move text => .SetNewProjName { text } }
+        }
+        poraui.field(mut v, "res_field", "Sequence Resolution", false, t) { mut v =>
+            v.row("res_row", ui.Box { w: .Fill, gap: 6.0 }) { mut v =>
+                poraui.toggle_button(mut v, "r_1080", "1080p HD", s.new_proj_res == 0, t, poraui.Button { variant: .Secondary, size: .Sm, radius: .Sm }, .SetNewProjRes { preset: 0 })
+                poraui.toggle_button(mut v, "r_720", "720p HD", s.new_proj_res == 1, t, poraui.Button { variant: .Secondary, size: .Sm, radius: .Sm }, .SetNewProjRes { preset: 1 })
+                poraui.toggle_button(mut v, "r_4k", "4K UHD", s.new_proj_res == 2, t, poraui.Button { variant: .Secondary, size: .Sm, radius: .Sm }, .SetNewProjRes { preset: 2 })
+                poraui.toggle_button(mut v, "r_vert", "9:16 Vertical", s.new_proj_res == 3, t, poraui.Button { variant: .Secondary, size: .Sm, radius: .Sm }, .SetNewProjRes { preset: 3 })
+            }
+        }
+        poraui.field(mut v, "fps_field", "Frame Rate (Exact Integer Ticks)", false, t) { mut v =>
+            v.row("fps_row", ui.Box { w: .Fill, gap: 6.0 }) { mut v =>
+                poraui.toggle_button(mut v, "f_24", "24 fps", s.new_proj_fps == 0, t, poraui.Button { variant: .Secondary, size: .Sm, radius: .Sm }, .SetNewProjFps { preset: 0 })
+                poraui.toggle_button(mut v, "f_2997", "29.97 DF", s.new_proj_fps == 1, t, poraui.Button { variant: .Secondary, size: .Sm, radius: .Sm }, .SetNewProjFps { preset: 1 })
+                poraui.toggle_button(mut v, "f_30", "30 fps", s.new_proj_fps == 2, t, poraui.Button { variant: .Secondary, size: .Sm, radius: .Sm }, .SetNewProjFps { preset: 2 })
+                poraui.toggle_button(mut v, "f_60", "60 fps", s.new_proj_fps == 3, t, poraui.Button { variant: .Secondary, size: .Sm, radius: .Sm }, .SetNewProjFps { preset: 3 })
+            }
+        }
+        poraui.field(mut v, "sr_field", "Audio Sample Rate", false, t) { mut v =>
+            v.row("sr_row", ui.Box { w: .Fill, gap: 6.0 }) { mut v =>
+                poraui.toggle_button(mut v, "sr_48", "48 kHz Broadcast", s.new_proj_sr == 0, t, poraui.Button { variant: .Secondary, size: .Sm, radius: .Sm }, .SetNewProjSampleRate { preset: 0 })
+                poraui.toggle_button(mut v, "sr_44", "44.1 kHz CD", s.new_proj_sr == 1, t, poraui.Button { variant: .Secondary, size: .Sm, radius: .Sm }, .SetNewProjSampleRate { preset: 1 })
+            }
+        }
+        poraui.separator(mut v, "new_sep", .Horizontal, t)
+        v.row("actions", ui.Box { w: .Fill, justify: .End, gap: 8.0 }) { mut v =>
+            poraui.button(mut v, "cancel", "Cancel", t, poraui.Button { variant: .Ghost, size: .Sm, radius: .Sm }, .CloseModal)
+            poraui.button(mut v, "create", "Create Project", t, poraui.Button { variant: .Primary, size: .Sm, radius: .Sm, icon: .Some(.Plus) }, .ConfirmNewProject)
+        }
+    }
+}
+
+priv fn draw_open_project_modal(s: Model, mut v: ui.View<Msg>) {
+    let t = s.theme
+    poraui.modal(
+        mut v, "modal_open", "Open Project", t,
+        poraui.Panel { width: 520.0, header_icon: .Some(.FolderOpen), padding: 20.0, gap: 12.0 },
+        .CloseModal
+    ) { mut v =>
+        v.row("dir_row", ui.Box { w: .Fill, gap: 6.0, align: .Center }) { mut v =>
+            poraui.input(mut v, "dir_in", "Browse folder…", s.browse_dir, t, poraui.Input { size: .Sm, icon: .Some(.Folder) }) { move text => .SetBrowseDir { text } }
+            poraui.button(mut v, "scan", "Scan", t, poraui.Button { variant: .Secondary, size: .Sm, radius: .Sm, icon: .Some(.RefreshCw) }, .RefreshBrowse)
+        }
+        if s.browse_entries.len() > 0 {
+            poraui.text(mut v, "found_lbl", "Projects in folder", t, poraui.Text { size: 11.0, muted: true, width: .Fill })
+            v.col("found_list", ui.Box { w: .Fill, gap: 4.0 }) { mut v =>
+                for i in 0..std.num.min(5u64, s.browse_entries.len()) {
+                    let path = s.browse_entries[i].clone()
+                    poraui.button(mut v, "f_$i", path.clone(), t, poraui.Button { variant: .Ghost, size: .Sm, radius: .Sm, full_width: true, icon: .Some(.File) }, .PickProjectFile { path })
+                }
+            }
+        }
+        poraui.text(mut v, "recent_lbl", "Recent Projects", t, poraui.Text { size: 11.0, muted: true, width: .Fill })
+        v.col("recent_list", ui.Box { w: .Fill, gap: 4.0 }) { mut v =>
+            for i in 0..s.recent_projects.len() {
+                let path = s.recent_projects[i].clone()
+                poraui.button(mut v, "rec_$i", path.clone(), t, poraui.Button { variant: .Secondary, size: .Sm, radius: .Sm, full_width: true, icon: .Some(.Clock) }, .PickProjectFile { path })
+            }
+        }
+        poraui.field(mut v, "path_field", "Project File (.bfilm or .json)", true, t) { mut v =>
+            poraui.input(mut v, "open_in", "path/to/project.bfilm", s.open_path, t, poraui.Input { size: .Sm }) { move text => .SetOpenPath { text } }
+        }
+        poraui.separator(mut v, "open_sep", .Horizontal, t)
+        v.row("actions", ui.Box { w: .Fill, justify: .End, gap: 8.0 }) { mut v =>
+            poraui.button(mut v, "cancel", "Cancel", t, poraui.Button { variant: .Ghost, size: .Sm, radius: .Sm }, .CloseModal)
+            poraui.button(mut v, "open_btn", "Open Project", t, poraui.Button { variant: .Primary, size: .Sm, radius: .Sm, icon: .Some(.FolderOpen) }, .ConfirmOpenProject)
+        }
+    }
+}
+
+priv fn draw_save_project_modal(s: Model, mut v: ui.View<Msg>) {
+    let t = s.theme
+    poraui.modal(
+        mut v, "modal_save", "Save Project As", t,
+        poraui.Panel { width: 460.0, header_icon: .Some(.Save), padding: 20.0, gap: 12.0 },
+        .CloseModal
+    ) { mut v =>
+        poraui.text(mut v, "save_hint", "Saves as a portable .bfilm ZIP archive (or plain .json when ending in .json).", t, poraui.Text { size: 12.0, muted: true, width: .Fill })
+        poraui.field(mut v, "save_field", "Destination Path", true, t) { mut v =>
+            poraui.input(mut v, "save_in", "target/project.bfilm", s.save_path, t, poraui.Input { size: .Sm, icon: .Some(.File) }) { move text => .SetSavePath { text } }
+        }
+        poraui.separator(mut v, "save_sep", .Horizontal, t)
+        v.row("actions", ui.Box { w: .Fill, justify: .End, gap: 8.0 }) { mut v =>
+            poraui.button(mut v, "cancel", "Cancel", t, poraui.Button { variant: .Ghost, size: .Sm, radius: .Sm }, .CloseModal)
+            poraui.button(mut v, "save_btn", "Save Project", t, poraui.Button { variant: .Primary, size: .Sm, radius: .Sm, icon: .Some(.Save) }, .ConfirmSaveProject)
+        }
+    }
+}
+
+priv fn draw_import_media_modal(s: Model, mut v: ui.View<Msg>) {
+    let t = s.theme
+    poraui.modal(
+        mut v, "modal_import", "Import Media & Generators", t,
+        poraui.Panel { width: 520.0, header_icon: .Some(.Import), padding: 20.0, gap: 12.0 },
+        .CloseModal
+    ) { mut v =>
+        poraui.text(mut v, "gen_lbl", "Built-in Broadcast Generators", t, poraui.Text { size: 12.0, face: ui.FACE_SEMIBOLD, width: .Fill })
+        v.row("gen_row", ui.Box { w: .Fill, gap: 6.0 }) { mut v =>
+            poraui.button(mut v, "g_bars", "SMPTE Bars", t, poraui.Button { variant: .Secondary, size: .Sm, radius: .Sm, icon: .Some(.Image) }, .AddGenerator { kind: .ColorBars })
+            poraui.button(mut v, "g_grad", "Horizon Shot", t, poraui.Button { variant: .Secondary, size: .Sm, radius: .Sm, icon: .Some(.Sparkles) }, .AddGenerator { kind: .Gradient })
+            poraui.button(mut v, "g_title", "Title Card", t, poraui.Button { variant: .Secondary, size: .Sm, radius: .Sm, icon: .Some(.Type) }, .AddGenerator { kind: .Title })
+            poraui.button(mut v, "g_tone", "Audio Tone", t, poraui.Button { variant: .Secondary, size: .Sm, radius: .Sm, icon: .Some(.AudioLines) }, .AddGenerator { kind: .AudioTone })
+        }
+        poraui.separator(mut v, "imp_sep1", .Horizontal, t)
+        poraui.text(mut v, "disk_lbl", "Import Image or WAV Audio from Disk", t, poraui.Text { size: 12.0, face: ui.FACE_SEMIBOLD, width: .Fill })
+        v.row("dir_row", ui.Box { w: .Fill, gap: 6.0, align: .Center }) { mut v =>
+            poraui.input(mut v, "dir_in", "Folder to scan…", s.browse_dir, t, poraui.Input { size: .Sm, icon: .Some(.Folder) }) { move text => .SetBrowseDir { text } }
+            poraui.button(mut v, "scan", "Scan", t, poraui.Button { variant: .Secondary, size: .Sm, radius: .Sm, icon: .Some(.RefreshCw) }, .RefreshBrowse)
+        }
+        if s.browse_entries.len() > 0 {
+            v.col("disk_files", ui.Box { w: .Fill, gap: 4.0 }) { mut v =>
+                for i in 0..std.num.min(4u64, s.browse_entries.len()) {
+                    let path = s.browse_entries[i].clone()
+                    poraui.button(mut v, "mf_$i", path.clone(), t, poraui.Button { variant: .Ghost, size: .Sm, radius: .Sm, full_width: true, icon: .Some(.Image) }, .PickImportFile { path })
+                }
+            }
+        }
+        poraui.field(mut v, "imp_field", "Media File Path (.png, .jpg, .bmp, .wav)", false, t) { mut v =>
+            poraui.input(mut v, "imp_in", "path/to/still.png", s.import_path, t, poraui.Input { size: .Sm }) { move text => .SetImportPath { text } }
+        }
+        poraui.separator(mut v, "imp_sep2", .Horizontal, t)
+        v.row("actions", ui.Box { w: .Fill, justify: .End, gap: 8.0 }) { mut v =>
+            poraui.button(mut v, "cancel", "Close", t, poraui.Button { variant: .Ghost, size: .Sm, radius: .Sm }, .CloseModal)
+            poraui.button(mut v, "import_btn", "Import File", t, poraui.Button { variant: .Primary, size: .Sm, radius: .Sm, icon: .Some(.Import) }, .ConfirmImportFile)
+        }
+    }
+}
+
+priv fn draw_export_modal(s: Model, mut v: ui.View<Msg>) {
+    let t = s.theme
+    let info = s.session.info()
+    poraui.modal(
+        mut v, "modal_export", "Export & Render Delivery", t,
+        poraui.Panel { width: 540.0, header_icon: .Some(.Download), padding: 20.0, gap: 12.0 },
+        .CloseModal
+    ) { mut v =>
+        poraui.field(mut v, "fmt_field", "Delivery Format / Interchange", false, t) { mut v =>
+            v.col("fmt_rows", ui.Box { w: .Fill, gap: 6.0 }) { mut v =>
+                v.row("r1", ui.Box { w: .Fill, gap: 6.0 }) { mut v =>
+                    poraui.toggle_button(mut v, "f_png", "PNG Frame", s.export_format == 0, t, poraui.Button { variant: .Secondary, size: .Sm, radius: .Sm }, .SelectExportFormat { format: 0 })
+                    poraui.toggle_button(mut v, "f_jpg", "JPEG", s.export_format == 1, t, poraui.Button { variant: .Secondary, size: .Sm, radius: .Sm }, .SelectExportFormat { format: 1 })
+                    poraui.toggle_button(mut v, "f_ffv1", "FFV1", s.export_format == 2, t, poraui.Button { variant: .Secondary, size: .Sm, radius: .Sm }, .SelectExportFormat { format: 2 })
+                    poraui.toggle_button(mut v, "f_seq", "PNG Seq", s.export_format == 3, t, poraui.Button { variant: .Secondary, size: .Sm, radius: .Sm }, .SelectExportFormat { format: 3 })
+                    poraui.toggle_button(mut v, "f_wav", "WAV Mix", s.export_format == 4, t, poraui.Button { variant: .Secondary, size: .Sm, radius: .Sm }, .SelectExportFormat { format: 4 })
+                }
+                v.row("r2", ui.Box { w: .Fill, gap: 6.0 }) { mut v =>
+                    poraui.toggle_button(mut v, "f_edl", "CMX 3600 EDL", s.export_format == 5, t, poraui.Button { variant: .Secondary, size: .Sm, radius: .Sm }, .SelectExportFormat { format: 5 })
+                    poraui.toggle_button(mut v, "f_fcp", "FCPXML", s.export_format == 6, t, poraui.Button { variant: .Secondary, size: .Sm, radius: .Sm }, .SelectExportFormat { format: 6 })
+                    poraui.toggle_button(mut v, "f_otio", "OTIO", s.export_format == 7, t, poraui.Button { variant: .Secondary, size: .Sm, radius: .Sm }, .SelectExportFormat { format: 7 })
+                    poraui.toggle_button(mut v, "f_bfilm", ".bfilm", s.export_format == 8, t, poraui.Button { variant: .Secondary, size: .Sm, radius: .Sm }, .SelectExportFormat { format: 8 })
+                }
+            }
+        }
+        v.row("res_rng", ui.Box { w: .Fill, gap: 12.0 }) { mut v =>
+            poraui.field(mut v, "res_f", "Resolution", false, t) { mut v =>
+                v.row("res_r", ui.Box { w: .Hug, gap: 4.0 }) { mut v =>
+                    poraui.toggle_button(mut v, "er_seq", "Seq", s.export_res == 0, t, poraui.Button { variant: .Secondary, size: .Sm, radius: .Sm }, .SelectExportRes { preset: 0 })
+                    poraui.toggle_button(mut v, "er_1080", "1080p", s.export_res == 1, t, poraui.Button { variant: .Secondary, size: .Sm, radius: .Sm }, .SelectExportRes { preset: 1 })
+                    poraui.toggle_button(mut v, "er_720", "720p", s.export_res == 2, t, poraui.Button { variant: .Secondary, size: .Sm, radius: .Sm }, .SelectExportRes { preset: 2 })
+                    poraui.toggle_button(mut v, "er_4k", "4K", s.export_res == 3, t, poraui.Button { variant: .Secondary, size: .Sm, radius: .Sm }, .SelectExportRes { preset: 3 })
+                }
+            }
+            poraui.field(mut v, "rng_f", "Range", false, t) { mut v =>
+                v.row("rng_r", ui.Box { w: .Hug, gap: 4.0 }) { mut v =>
+                    poraui.toggle_button(mut v, "rg_all", "Entire Cut", s.export_range == 0, t, poraui.Button { variant: .Secondary, size: .Sm, radius: .Sm }, .SelectExportRange { mode: 0 })
+                    poraui.toggle_button(mut v, "rg_io", "In–Out", s.export_range == 1, t, poraui.Button { variant: .Secondary, size: .Sm, radius: .Sm }, .SelectExportRange { mode: 1 })
+                }
+            }
+        }
+        poraui.field(mut v, "out_field", "Output File / Directory Path", true, t) { mut v =>
+            poraui.input(mut v, "out_in", "target/export_frame.png", s.export_path, t, poraui.Input { size: .Sm, icon: .Some(.Folder) }) { move text => .SetExportPath { text } }
+        }
+        v.row("summary", ui.Box { w: .Fill, gap: 6.0, align: .Center }) { mut v =>
+            poraui.chip(mut v, "s_spec", "${info.width}×${info.height} · ${info.fps}", t, poraui.Chip { size: .Sm, color: .Accent })
+            poraui.chip(mut v, "s_dur", "Duration ${info.duration_tc}", t, poraui.Chip { size: .Sm, color: .Default })
+            poraui.chip(mut v, "s_aud", "48 kHz Stereo", t, poraui.Chip { size: .Sm, color: .Success })
+        }
+        poraui.separator(mut v, "exp_sep", .Horizontal, t)
+        v.row("actions", ui.Box { w: .Fill, justify: .End, gap: 8.0 }) { mut v =>
+            poraui.button(mut v, "cancel", "Cancel", t, poraui.Button { variant: .Ghost, size: .Sm, radius: .Sm }, .CloseModal)
+            poraui.button(mut v, "go", "Export Now", t, poraui.Button { variant: .Primary, size: .Sm, radius: .Sm, icon: .Some(.Download) }, .TriggerExport)
+        }
+    }
+}

@@ -1,378 +1,932 @@
-/// PoraUI desktop NLE studio layout: Header bar, Media Bin, Program Monitor,
-/// Edit/Color/Audio/Export Inspectors, and Multi-Track Timeline.
+/// PoraUI-first Broadcast NLE Studio Layout for Blood Film (`hfilm_ui`).
+/// Built on PoraUI components (`toolbar`, `tabs`, `search_field`, `toggle_button_group`,
+/// `disclosure`, `slider`, `switch`, `meter`, `empty_state`, `modal`, `command_palette`, `toast`)
+/// combined with full-resolution GPU textures for Source/Program monitors, Media Bin & filmstrip
+/// thumbnails, Lumetri Scopes, RGB Color Wheels, and Broadcast Stereo VU Meters.
 namespace hfilm_ui
 
-priv fn clip_bg(color_name: str, selected: bool, dark: bool) -> ui.Color {
-    let base = match color_name {
-        "cyan" => ui.Color { r: 0.08, g: 0.36, b: 0.48, a: 1.0 }
-        "amber" => ui.Color { r: 0.54, g: 0.30, b: 0.08, a: 1.0 }
-        "teal" => ui.Color { r: 0.06, g: 0.40, b: 0.38, a: 1.0 }
-        "violet" => ui.Color { r: 0.34, g: 0.16, b: 0.56, a: 1.0 }
-        "green" => ui.Color { r: 0.10, g: 0.40, b: 0.22, a: 1.0 }
-        "rose" => ui.Color { r: 0.52, g: 0.14, b: 0.28, a: 1.0 }
-        _ => ui.Color { r: 0.14, g: 0.28, b: 0.56, a: 1.0 }
-    }
-    if selected {
-        ui.Color { r: std.f32.min(1.0, base.r + 0.18), g: std.f32.min(1.0, base.g + 0.18), b: std.f32.min(1.0, base.b + 0.18), a: 1.0 }
-    } else if !dark {
-        ui.Color { r: std.f32.min(1.0, base.r + 0.08), g: std.f32.min(1.0, base.g + 0.08), b: std.f32.min(1.0, base.b + 0.08), a: 1.0 }
-    } else {
-        base
-    }
-}
-
-priv fn workspace_index(w: film_engine.Workspace) -> u64 {
-    match w { .Edit => 0, .Color => 1, .Audio => 2, .Export => 3 }
-}
-
-priv fn draw_header(s: Model, mut v: ui.View<Msg>) {
+priv fn draw_top_bar(s: Model, mut v: ui.View<Msg>) {
     let t = s.theme
+    let p = studio_palette(s.dark)
     let info = s.session.info()
-    v.row("header", ui.Box { w: .Fill, gap: 10.0, align: .Center }) { mut v =>
-        poraui.pora_icon(mut v, "brand_icon", .Film, 20.0, t.accent, "")
-        poraui.text(mut v, "brand_title", "Blood Film", t, poraui.Text { size: 17.0, face: ui.FACE_SEMIBOLD })
-        poraui.chip(mut v, "proj_name", info.name, t, poraui.Chip { color: .Default })
-        poraui.chip(mut v, "seq_spec", "${info.width}x${info.height} · ${info.fps}", t, poraui.Chip { color: .Accent })
-        v.spacer("gap_left", .Fill, .Hug)
+
+    v.row("header", ui.Box {
+        w: .Fill, h: .Fixed(38.0)
+        pad: ui.Insets.xy(10.0, 0.0), gap: 8.0, align: .Center
+        style: v.style(ui.Style { bg: .Some(p.chrome), border: .Some(p.border), border_w: 1.0 })
+    }) { mut v =>
+        // Brand & compact file actions using real PoraUI buttons.
+        poraui.pora_icon(mut v, "brand_icon", .Film, 18.0, t.accent, "")
+        poraui.text(mut v, "brand_title", "Blood Film", t, poraui.Text { size: 13.0, face: ui.FACE_SEMIBOLD })
+        poraui.separator(mut v, "h_sep0", .Vertical, t)
+        poraui.button(mut v, "file_new", "New", t, poraui.Button { variant: .Ghost, size: .Sm, radius: .Sm, inset: .Some(8.0) }, .OpenModal { modal: .NewProject })
+        poraui.button(mut v, "file_open", "Open", t, poraui.Button { variant: .Ghost, size: .Sm, radius: .Sm, inset: .Some(8.0) }, .OpenModal { modal: .OpenProject })
+        poraui.button(mut v, "file_save", if s.session.dirty { "Save •" } else { "Save" }, t, poraui.Button { variant: .Ghost, size: .Sm, radius: .Sm, inset: .Some(8.0) }, .OpenModal { modal: .SaveProject })
+        poraui.button(mut v, "file_import", "Import", t, poraui.Button { variant: .Ghost, size: .Sm, radius: .Sm, inset: .Some(8.0) }, .OpenModal { modal: .ImportMedia })
+
+        v.spacer("sp_l", .Fill, .Hug)
+
+        // Centered PoraUI underline workspace tabs (Edit | Color | Audio | Export).
         let ws_items: Vec<poraui.Item> = [
             poraui.Item { key: "edit", label: "Edit" }
             poraui.Item { key: "color", label: "Color" }
             poraui.Item { key: "audio", label: "Audio" }
             poraui.Item { key: "export", label: "Export" }
         ]
-        poraui.tabs(mut v, "workspaces", ws_items, workspace_index(s.session.workspace), t, poraui.Tabs {}) { nav => .WorkspaceTab { nav } }
-        v.spacer("gap_right", .Fill, .Hug)
-        poraui.button(mut v, "undo", "Undo", t, poraui.Button { variant: .Secondary, size: .Sm, icon: .Some(.Undo2), disabled: !info.can_undo }, .Undo)
-        poraui.button(mut v, "redo", "Redo", t, poraui.Button { variant: .Secondary, size: .Sm, icon: .Some(.Redo2), disabled: !info.can_redo }, .Redo)
+        poraui.tabs(mut v, "workspaces", ws_items, s.workspace_tab, t, poraui.Tabs { secondary: true, size: .Sm }) { nav => .WorkspaceNav { nav } }
+
+        v.spacer("sp_r", .Fill, .Hug)
+
+        // Project title & sequence spec chip.
+        poraui.text(mut v, "proj_title", "${info.name}", t, poraui.Text { size: 12.0, face: ui.FACE_MEDIUM })
+        poraui.chip(mut v, "seq_spec", "${info.width}×${info.height} · ${info.fps}", t, poraui.Chip { size: .Sm, color: .Default })
+
+        // Right toolbar actions: Undo, Redo, Command Palette, Theme, Export.
+        poraui.button(mut v, "undo", "Undo", t, poraui.Button { variant: .Ghost, size: .Sm, radius: .Sm, icon: .Some(.Undo2), icon_only: true, disabled: !info.can_undo }, .Undo)
+        poraui.button(mut v, "redo", "Redo", t, poraui.Button { variant: .Ghost, size: .Sm, radius: .Sm, icon: .Some(.Redo2), icon_only: true, disabled: !info.can_redo }, .Redo)
+        poraui.button(mut v, "palette_btn", "Commands", t, poraui.Button { variant: .Secondary, size: .Sm, radius: .Sm, icon: .Some(.Search), inset: .Some(8.0) }, .OpenPalette)
         poraui.button(
             mut v, "theme_btn", if s.dark { "Light" } else { "Dark" }, t,
-            poraui.Button { variant: .Ghost, size: .Sm, icon: .Some(if s.dark { .Sun } else { .Moon }) },
+            poraui.Button { variant: .Ghost, size: .Sm, radius: .Sm, icon: .Some(if s.dark { .Sun } else { .Moon }), icon_only: true },
             .ToggleTheme
         )
+        poraui.button(mut v, "export_btn", "Export", t, poraui.Button { variant: .Primary, size: .Sm, radius: .Sm, icon: .Some(.Download), inset: .Some(10.0) }, .OpenModal { modal: .ExportModal })
     }
 }
 
-priv fn draw_media_bin(s: Model, mut v: ui.View<Msg>) {
+priv fn draw_left_pane(s: Model, mut v: ui.View<Msg>, w: f32) {
     let t = s.theme
+    let p = studio_palette(s.dark)
     let fps = s.session.settings().fps
-    poraui.card(mut v, "media_bin", t, poraui.Card { level: .Default, width: .Fixed(250.0), padding: 12.0, gap: 8.0 }) { mut v =>
-        v.row("bin_head", ui.Box { w: .Fill, align: .Center, gap: 8.0 }) { mut v =>
-            poraui.text(mut v, "bin_title", "Media Bin", t, poraui.Text { size: 14.0, face: ui.FACE_SEMIBOLD, width: .Fill })
-            poraui.chip(mut v, "bin_count", "${s.session.project.media.len()}", t, poraui.Chip { color: .Default })
+
+    v.col("left_pane", ui.Box {
+        w: .Fixed(w), h: .Fill
+        style: v.style(ui.Style { bg: .Some(p.panel), border: .Some(p.border), border_w: 1.0 })
+    }) { mut v =>
+        // Tabbed panel header using real PoraUI underline tabs.
+        v.row("lp_head", ui.Box {
+            w: .Fill, h: .Fixed(36.0), pad: ui.Insets.xy(8.0, 0.0), align: .Center
+            style: v.style(ui.Style { bg: .Some(p.panel_header), border: .Some(p.border), border_w: 1.0 })
+        }) { mut v =>
+            let ltabs: Vec<poraui.Item> = [
+                poraui.Item { key: "proj", label: "Project" }
+                poraui.Item { key: "fx", label: "Effects" }
+                poraui.Item { key: "mk", label: "Markers" }
+                poraui.Item { key: "hist", label: "History" }
+            ]
+            poraui.tabs(mut v, "left_tabs", ltabs, s.left_tab, t, poraui.Tabs { secondary: true, size: .Sm }) { nav => .LeftTabNav { nav } }
         }
-        v.row("gen_bar", ui.Box { w: .Fill, gap: 4.0 }) { mut v =>
-            poraui.button(mut v, "add_bars", "+ Bars", t, poraui.Button { variant: .Secondary, size: .Sm }, .AddGenerator { kind: .ColorBars })
-            poraui.button(mut v, "add_title", "+ Title", t, poraui.Button { variant: .Secondary, size: .Sm }, .AddGenerator { kind: .Title })
-            poraui.button(mut v, "add_tone", "+ Tone", t, poraui.Button { variant: .Secondary, size: .Sm }, .AddGenerator { kind: .AudioTone })
-        }
-        poraui.separator(mut v, "bin_sep", .Horizontal, t)
-        v.scroll("bin_list", ui.Box { w: .Fill, h: .Fill, gap: 6.0 }) { mut v =>
-            if s.session.project.media.len() == 0 {
-                poraui.text(mut v, "bin_empty", "No media yet. Use + Bars, + Title, or + Tone to add clips.", t, poraui.Text { muted: true, width: .Fill })
+
+        v.col("lp_body", ui.Box { w: .Fill, h: .Fill, pad: ui.Insets.all(8.0), gap: 8.0 }) { mut v =>
+            match s.left_tab {
+                1 => draw_effects_browser(s, mut v)
+                2 => draw_markers_browser(s, mut v)
+                3 => draw_history_browser(s, mut v)
+                _ => draw_media_bin_body(s, mut v, fps)
             }
-            for i in 0..s.session.project.media.len() {
-                let item = s.session.project.media[i].clone()
-                let dur_tc = film_time.format_timecode(item.duration_ticks, fps, false)
-                poraui.card(mut v, "m$i", t, poraui.Card { level: .Secondary, width: .Fill, padding: 8.0, gap: 4.0, bordered: true }) { mut v =>
-                    v.row("row", ui.Box { w: .Fill, align: .Center, gap: 6.0 }) { mut v =>
-                        v.col("meta", ui.Box { w: .Fill, gap: 2.0 }) { mut v =>
-                            poraui.text(mut v, "name", item.name, t, poraui.Text { size: 12.0, face: ui.FACE_MEDIUM, width: .Fill })
-                            poraui.text(mut v, "kind", "${item.kind.label()} · $dur_tc", t, poraui.Text { size: 11.0, muted: true, width: .Fill })
+        }
+    }
+}
+
+priv fn draw_media_bin_body(s: Model, mut v: ui.View<Msg>, fps: film_time.FrameRate) {
+    let t = s.theme
+    let p = studio_palette(s.dark)
+
+    // Search + quick generator toolbar row.
+    v.row("bin_search_row", ui.Box { w: .Fill, gap: 6.0, align: .Center }) { mut v =>
+        poraui.search_field(mut v, "bin_search", "Search media…", s.bin_search, t, poraui.Input { size: .Sm }) { move text => .SetBinSearch { text } }
+        poraui.chip(mut v, "bin_count", "${s.session.project.media.len()}", t, poraui.Chip { size: .Sm, color: .Default })
+    }
+    v.row("gen_bar", ui.Box { w: .Fill, gap: 4.0 }) { mut v =>
+        poraui.button(mut v, "add_bars", "+ Bars", t, poraui.Button { variant: .Secondary, size: .Sm, radius: .Sm, inset: .Some(8.0) }, .AddGenerator { kind: .ColorBars })
+        poraui.button(mut v, "add_title", "+ Title", t, poraui.Button { variant: .Secondary, size: .Sm, radius: .Sm, inset: .Some(8.0) }, .AddGenerator { kind: .Title })
+        poraui.button(mut v, "add_tone", "+ Tone", t, poraui.Button { variant: .Secondary, size: .Sm, radius: .Sm, inset: .Some(8.0) }, .AddGenerator { kind: .AudioTone })
+        poraui.button(mut v, "add_imp", "Import…", t, poraui.Button { variant: .Ghost, size: .Sm, radius: .Sm, inset: .Some(8.0) }, .OpenModal { modal: .ImportMedia })
+    }
+
+    // Filtered media items list.
+    let q = std.text.ascii_lower_str(s.bin_search.trim())
+    let shown: Vec<film_project.MediaItem> = []
+    for i in 0..s.session.project.media.len() {
+        let item = s.session.project.media[i].clone()
+        if q.is_empty() || std.text.ascii_lower_str(item.name).contains(q) || std.text.ascii_lower_str(item.kind.label()).contains(q) {
+            shown.push(move item)
+        }
+    }
+
+    v.scroll("bin_list", ui.Box { w: .Fill, h: .Fill, gap: 8.0 }) { mut v =>
+        if shown.len() == 0 {
+            poraui.empty_state(
+                mut v, "bin_empty", t,
+                poraui.EmptyState {
+                    title: "No media in bin"
+                    description: "Import images or audio from disk, or generate broadcast bars, titles, and tones."
+                    icon: .Some(.Film)
+                }
+            ) { mut v =>
+                poraui.button(mut v, "empty_imp", "Import Media", t, poraui.Button { variant: .Primary, size: .Sm, radius: .Sm, icon: .Some(.Import) }, .OpenModal { modal: .ImportMedia })
+            }
+            return
+        }
+        // 3-column FilmCraft-style Media Bin thumbnail grid!
+        let cols: u64 = 3
+        let idx: u64 = 0
+        while idx < shown.len() {
+            let row_idx = idx / cols
+            v.row("row_$row_idx", ui.Box { w: .Fill, gap: 6.0 }) { mut v =>
+                for col in 0..cols {
+                    let mi = idx + col
+                    if mi >= shown.len() { break }
+                    let item = shown[mi].clone()
+                    let is_sel = s.selected_media_id == .Some(item.id)
+                    let dur_s = std.f64.round(film_time.ticks_to_seconds(item.duration_ticks)).to_u64()
+                    let dur_lbl = if dur_s < 10 { "00:0$dur_s" } else { "00:$dur_s" }
+                    let thumb_id = s.thumb_for_media(item.id)
+                    let card_border = if is_sel { p.blue_bright } else { p.border }
+                    let card_bw: f32 = if is_sel { 1.5 } else { 1.0 }
+                    v.col("m_${item.id}", ui.Box {
+                        w: .Fixed(104.0), gap: 3.0
+                        pad: ui.Insets.all(3.0)
+                        style: v.style(ui.Style { bg: .Some(p.chrome), border: .Some(card_border), border_w: card_bw, radius: 4.0 })
+                    }) { mut v =>
+                        v.stack("th_wrap", ui.Box { w: .Fixed(96.0), h: .Fixed(54.0), style: v.style(ui.Style { bg: .Some(p.bezel), radius: 2.0, clip_children: true }) }) { mut v =>
+                            draw_gpu_image(mut v, "thumb", thumb_id, 96.0, 54.0, item.name)
+                            // Click thumbnail to load into Source Monitor.
+                            let clear_st = v.style(ui.Style { bg: .Some(ui.Color.clear()), color: .Some(ui.Color.clear()), pad: ui.Insets.zero() })
+                            v.button_box("sel", "Inspect ${item.name}", .Fill, .Fill, clear_st, .SelectMedia { media_id: item.id })
+                            // Bottom-right duration badge overlay.
+                            v.row("dur_ov", ui.Box { w: .Fill, h: .Fill, align: .End, justify: .End, pad: ui.Insets.all(2.0) }) { mut v =>
+                                v.decorative()
+                                v.row("dur_bg", ui.Box {
+                                    w: .Hug, h: .Fixed(14.0), pad: ui.Insets.xy(4.0, 0.0), align: .Center
+                                    style: v.style(ui.Style { bg: .Some(ui.Color { r: 0.01, g: 0.01, b: 0.015, a: 0.82 }), radius: 2.0 })
+                                }) { mut v =>
+                                    v.text("dur_t", dur_lbl, v.style(ui.Style { color: .Some(ui_hex(232, 236, 244)), font: ui.Font { size_pt: 9.0, face: ui.FACE_MONO, explicit_face: true } }))
+                                }
+                            }
                         }
-                        poraui.button(mut v, "place", "+", t, poraui.Button { variant: .Ghost, size: .Sm }, .PlaceMedia { media_id: item.id })
+                        v.row("meta", ui.Box { w: .Fill, align: .Center, gap: 2.0 }) { mut v =>
+                            let dot_col = if item.kind.is_audio() { p.emerald } else { p.blue_bright }
+                            v.rect("dot", ui.Box { w: .Fixed(5.0), h: .Fixed(5.0), style: v.style(ui.Style { bg: .Some(dot_col), radius: 2.5 }) })
+                            poraui.text(mut v, "nm", item.name, t, poraui.Text { size: 10.0, width: .Fill })
+                            poraui.button(mut v, "pl", "Place ${item.name}", t, poraui.Button { variant: .Ghost, size: .Sm, radius: .Sm, icon: .Some(.Plus), icon_only: true, icon_size: .Some(11.0), min_height: 18.0 }, .PlaceMedia { media_id: item.id })
+                        }
                     }
+                }
+            }
+            idx += cols
+        }
+    }
+    let _ = fps
+}
+
+priv fn draw_effects_browser(s: Model, mut v: ui.View<Msg>) {
+    let t = s.theme
+    v.scroll("fx_scroll", ui.Box { w: .Fill, h: .Fill, gap: 8.0 }) { mut v =>
+        poraui.disclosure(mut v, "fx_trans", "Video Transitions", s.fx_trans_open, t, poraui.Disclosure { height: 84.0, trigger_height: 32.0, plain: true }, .ToggleFxGroup { group: 0 }) { mut v =>
+            v.col("tr_list", ui.Box { w: .Fill, gap: 4.0 }) { mut v =>
+                v.row("tr_r1", ui.Box { w: .Fill, gap: 4.0 }) { mut v =>
+                    poraui.button(mut v, "t_cut", "Hard Cut", t, poraui.Button { variant: .Secondary, size: .Sm, radius: .Sm }, .SetClipTransition { kind: .None })
+                    poraui.button(mut v, "t_dis", "Cross Dissolve", t, poraui.Button { variant: .Secondary, size: .Sm, radius: .Sm }, .SetClipTransition { kind: .CrossDissolve })
+                }
+                v.row("tr_r2", ui.Box { w: .Fill, gap: 4.0 }) { mut v =>
+                    poraui.button(mut v, "t_dip", "Dip to Black", t, poraui.Button { variant: .Secondary, size: .Sm, radius: .Sm }, .SetClipTransition { kind: .DipToBlack })
+                    poraui.button(mut v, "t_wipe", "Wipe Left", t, poraui.Button { variant: .Secondary, size: .Sm, radius: .Sm }, .SetClipTransition { kind: .WipeLeft })
+                }
+            }
+        }
+        poraui.disclosure(mut v, "fx_looks", "Creative Color Looks", s.fx_looks_open, t, poraui.Disclosure { height: 84.0, trigger_height: 32.0, plain: true }, .ToggleFxGroup { group: 1 }) { mut v =>
+            v.col("lk_list", ui.Box { w: .Fill, gap: 4.0 }) { mut v =>
+                v.row("lk_r1", ui.Box { w: .Fill, gap: 4.0 }) { mut v =>
+                    poraui.button(mut v, "l_warm", "Cinema Warm", t, poraui.Button { variant: .Secondary, size: .Sm, radius: .Sm }, .ApplyPreset { preset: .CinemaWarm })
+                    poraui.button(mut v, "l_noir", "Noir Mono", t, poraui.Button { variant: .Secondary, size: .Sm, radius: .Sm }, .ApplyPreset { preset: .NoirMono })
+                }
+                v.row("lk_r2", ui.Box { w: .Fill, gap: 4.0 }) { mut v =>
+                    poraui.button(mut v, "l_teal", "Teal & Orange", t, poraui.Button { variant: .Secondary, size: .Sm, radius: .Sm }, .ApplyPreset { preset: .TealOrange })
+                    poraui.button(mut v, "l_vint", "Vintage Fade", t, poraui.Button { variant: .Secondary, size: .Sm, radius: .Sm }, .ApplyPreset { preset: .VintageFade })
+                }
+            }
+        }
+        poraui.disclosure(mut v, "fx_video", "Optics & Keying FX", s.fx_video_open, t, poraui.Disclosure { height: 84.0, trigger_height: 32.0, plain: true }, .ToggleFxGroup { group: 2 }) { mut v =>
+            v.col("vx_list", ui.Box { w: .Fill, gap: 4.0 }) { mut v =>
+                v.row("vx_r1", ui.Box { w: .Fill, gap: 4.0 }) { mut v =>
+                    poraui.button(mut v, "v_vig", "Add Vignette", t, poraui.Button { variant: .Secondary, size: .Sm, radius: .Sm }, .SetClipVignette { value: 0.45 })
+                    poraui.button(mut v, "v_blur", "Soft Blur", t, poraui.Button { variant: .Secondary, size: .Sm, radius: .Sm }, .SetClipBlur { value: 1.5 })
+                }
+                v.row("vx_r2", ui.Box { w: .Fill, gap: 4.0 }) { mut v =>
+                    poraui.button(mut v, "v_shp", "Crisp Sharpen", t, poraui.Button { variant: .Secondary, size: .Sm, radius: .Sm }, .SetClipSharpen { value: 0.55 })
+                    poraui.button(mut v, "v_key", "Chroma Key", t, poraui.Button { variant: .Secondary, size: .Sm, radius: .Sm }, .ToggleClipChromaKey)
                 }
             }
         }
     }
 }
 
-priv fn draw_center_monitor(s: Model, mut v: ui.View<Msg>) {
+priv fn draw_markers_browser(s: Model, mut v: ui.View<Msg>) {
+    let t = s.theme
+    if s.session.project.sequences.len() == 0 { return }
+    let seq = s.session.project.sequences[s.session.seq_idx()].clone()
+    let fps = seq.settings.fps
+    v.row("mk_top", ui.Box { w: .Fill, align: .Center, justify: .SpaceBetween }) { mut v =>
+        poraui.text(mut v, "mk_cnt", "${seq.markers.len()} sequence markers", t, poraui.Text { size: 11.0, muted: true })
+        poraui.button(mut v, "mk_add", "+ Marker", t, poraui.Button { variant: .Secondary, size: .Sm, radius: .Sm, icon: .Some(.Flag) }, .AddMarker)
+    }
+    v.scroll("mk_scroll", ui.Box { w: .Fill, h: .Fill, gap: 6.0 }) { mut v =>
+        for i in 0..seq.markers.len() {
+            let mk = seq.markers[i].clone()
+            let tc = film_time.format_timecode(mk.tick, fps, seq.settings.drop_frame)
+            poraui.card(mut v, "mk_$i", t, poraui.Card { level: .Secondary, padding: 8.0, gap: 4.0 }) { mut v =>
+                v.row("r", ui.Box { w: .Fill, align: .Center, gap: 6.0 }) { mut v =>
+                    poraui.chip(mut v, "tc", tc, t, poraui.Chip { size: .Sm, color: .Accent })
+                    poraui.text(mut v, "nm", mk.name, t, poraui.Text { size: 12.0, face: ui.FACE_MEDIUM, width: .Fill })
+                    poraui.button(mut v, "go", "Go", t, poraui.Button { variant: .Ghost, size: .Sm, radius: .Sm }, .JumpToTick { tick: mk.tick })
+                }
+            }
+        }
+    }
+}
+
+priv fn draw_history_browser(s: Model, mut v: ui.View<Msg>) {
     let t = s.theme
     let info = s.session.info()
-    let is_color = s.session.workspace == .Color
-    let mon_w: f32 = if is_color { 448.0 } else { 512.0 }
-    let mon_h: f32 = if is_color { 252.0 } else { 288.0 }
-    poraui.card(mut v, "monitor_pane", t, poraui.Card { level: .Default, width: .Fill, padding: 12.0, gap: 10.0 }) { mut v =>
-        v.row("mon_head", ui.Box { w: .Fill, align: .Center, gap: 8.0 }) { mut v =>
-            poraui.text(mut v, "mon_title", "Program Monitor", t, poraui.Text { size: 14.0, face: ui.FACE_SEMIBOLD, width: .Fill })
-            poraui.chip(mut v, "tc_readout", "${info.playhead_tc} / ${info.duration_tc}", t, poraui.Chip { color: .Accent })
-        }
-        v.row("mon_stage", ui.Box { w: .Fill, justify: .Center, align: .Center, gap: 10.0 }) { mut v =>
-            v.col("screen_wrap", ui.Box { w: .Fixed(mon_w), h: .Fixed(mon_h), style: v.style(ui.Style { bg: .Some(ui.Color { r: 0.02, g: 0.02, b: 0.025, a: 1.0 }), radius: 6.0, clip_children: true }) }) { mut v =>
-                draw_program_monitor(s, mut v, mon_w, mon_h)
-            }
-        }
-        if is_color {
-            v.row("scope_row", ui.Box { w: .Fill, justify: .Center, align: .Center, gap: 8.0 }) { mut v =>
-                v.col("scope_box", ui.Box { w: .Fixed(mon_w), gap: 4.0 }) { mut v =>
-                    v.row("scope_lbls", ui.Box { w: .Fill, gap: 8.0, align: .Center }) { mut v =>
-                        poraui.text(mut v, "scope_title", "Luma Waveform (IRE)", t, poraui.Text { size: 11.0, muted: true, width: .Fill })
-                        let pk = std.f32.round(s.scopes.peak_luma * 100.0).to_u64()
-                        let av = std.f32.round(s.scopes.avg_luma * 100.0).to_u64()
-                        poraui.text(mut v, "scope_stats", "Avg ${av}% · Peak ${pk}%", t, poraui.Text { size: 11.0, face: ui.FACE_MONO, muted: true })
-                    }
-                    draw_luma_scope(s.scopes, mut v, mon_w, 72.0)
-                }
-            }
-        }
-        v.row("transport", ui.Box { w: .Fill, justify: .Center, align: .Center, gap: 6.0 }) { mut v =>
-            poraui.button(mut v, "start", "Start", t, poraui.Button { variant: .Secondary, size: .Sm, icon: .Some(.SkipBack) }, .SeekStart)
-            poraui.button(mut v, "prev_f", "-1f", t, poraui.Button { variant: .Secondary, size: .Sm }, .StepFrames { delta: -1 })
-            poraui.button(
-                mut v, "play", if s.playing { "Pause" } else { "Play" }, t,
-                poraui.Button { variant: .Primary, size: .Sm, icon: .Some(if s.playing { .Pause } else { .Play }) },
-                .PlayToggle
-            )
-            poraui.button(mut v, "next_f", "+1f", t, poraui.Button { variant: .Secondary, size: .Sm }, .StepFrames { delta: 1 })
-            poraui.button(mut v, "mark_in", "In", t, poraui.Button { variant: .Ghost, size: .Sm }, .SetMarkIn)
-            poraui.button(mut v, "mark_out", "Out", t, poraui.Button { variant: .Ghost, size: .Sm }, .SetMarkOut)
-            poraui.button(mut v, "split", "Split", t, poraui.Button { variant: .Secondary, size: .Sm, icon: .Some(.Scissors) }, .SplitAtPlayhead)
-            poraui.button(mut v, "marker", "Mark", t, poraui.Button { variant: .Ghost, size: .Sm, icon: .Some(.Flag) }, .AddMarker)
-        }
+    v.row("hist_actions", ui.Box { w: .Fill, gap: 6.0 }) { mut v =>
+        poraui.button(mut v, "h_undo", "Undo", t, poraui.Button { variant: .Secondary, size: .Sm, radius: .Sm, icon: .Some(.Undo2), disabled: !info.can_undo }, .Undo)
+        poraui.button(mut v, "h_redo", "Redo", t, poraui.Button { variant: .Secondary, size: .Sm, radius: .Sm, icon: .Some(.Redo2), disabled: !info.can_redo }, .Redo)
+    }
+    poraui.card(mut v, "hist_card", t, poraui.Card { level: .Secondary, padding: 10.0, gap: 6.0 }) { mut v =>
+        poraui.text(mut v, "ht", "Session Edit Journal", t, poraui.Text { size: 12.0, face: ui.FACE_SEMIBOLD })
+        poraui.text(mut v, "hd", "Undo steps ready: ${s.session.history.undo_stack.len()} · Redo steps: ${s.session.history.redo_stack.len()}", t, poraui.Text { size: 11.0, muted: true })
+        poraui.text(mut v, "hs", if s.session.dirty { "Status: Unsaved changes" } else { "Status: Clean" }, t, poraui.Text { size: 11.0, muted: true })
     }
 }
 
-priv fn draw_inspector(s: Model, mut v: ui.View<Msg>) {
+priv fn draw_middle_pane(s: Model, mut v: ui.View<Msg>, w: f32) {
     let t = s.theme
-    let title = match s.session.workspace {
-        .Edit => "Clip Inspector"
-        .Color => "Color Grading"
-        .Audio => "Audio Mixer"
-        .Export => "Export & Interchange"
-    }
-    poraui.card(mut v, "inspector", t, poraui.Card { level: .Default, width: .Fixed(320.0), padding: 12.0, gap: 8.0 }) { mut v =>
-        poraui.text(mut v, "insp_title", title, t, poraui.Text { size: 14.0, face: ui.FACE_SEMIBOLD, width: .Fill })
-        poraui.separator(mut v, "insp_sep", .Horizontal, t)
-        v.scroll("insp_body", ui.Box { w: .Fill, h: .Fill, gap: 10.0 }) { mut v =>
-            match s.session.workspace {
-                .Edit => draw_edit_inspector(s, mut v)
-                .Color => draw_color_inspector(s, mut v)
-                .Audio => draw_audio_inspector(s, mut v)
-                .Export => draw_export_inspector(s, mut v)
+    let p = studio_palette(s.dark)
+
+    v.col("mid_pane", ui.Box {
+        w: .Fixed(w), h: .Fill
+        style: v.style(ui.Style { bg: .Some(p.panel), border: .Some(p.border), border_w: 1.0 })
+    }) { mut v =>
+        v.row("mp_head", ui.Box {
+            w: .Fill, h: .Fixed(36.0), pad: ui.Insets.xy(8.0, 0.0), align: .Center
+            style: v.style(ui.Style { bg: .Some(p.panel_header), border: .Some(p.border), border_w: 1.0 })
+        }) { mut v =>
+            let mtabs: Vec<poraui.Item> = [
+                poraui.Item { key: "src", label: "Source" }
+                poraui.Item { key: "ctrl", label: "Effect Controls" }
+                poraui.Item { key: "mix", label: "Audio Mixer" }
+            ]
+            poraui.tabs(mut v, "center_tabs", mtabs, s.center_tab, t, poraui.Tabs { secondary: true, size: .Sm }) { nav => .CenterTabNav { nav } }
+        }
+        v.col("mp_body", ui.Box { w: .Fill, h: .Fill, pad: ui.Insets.all(8.0), gap: 6.0 }) { mut v =>
+            match s.center_tab {
+                1 => draw_effect_controls_body(s, mut v, w - 24.0)
+                2 => draw_audio_mixer_body(s, mut v, w - 24.0)
+                _ => draw_source_monitor_body(s, mut v, w - 18.0)
             }
         }
     }
 }
 
-priv fn draw_edit_inspector(s: Model, mut v: ui.View<Msg>) {
+priv fn draw_source_monitor_body(s: Model, mut v: ui.View<Msg>, avail_w: f32) {
+    let t = s.theme
+    let p = studio_palette(s.dark)
+    let fps = s.session.settings().fps
+    let mon_w = std.f32.min(avail_w, 424.0)
+    let mon_h = std.f32.round(mon_w * 9.0 / 16.0)
+
+    let src_item: Option<film_project.MediaItem> = if s.selected_media_id is .Some(mid) {
+        s.session.project.find_media(mid)
+    } else if s.session.project.media.len() > 0 {
+        .Some(s.session.project.media[0].clone())
+    } else { .None }
+
+    let (src_name, dur_tc, mid_opt): (str, str, Option<u64>) = match src_item {
+        .Some(it) => (it.name.clone(), film_time.format_timecode(it.duration_ticks, fps, false), .Some(it.id))
+        .None => ("No Source Loaded", "00:00:00:00", .None)
+    }
+
+    // Deep bezel Source Monitor video stage.
+    v.row("src_stage", ui.Box { w: .Fill, h: .Fixed(mon_h + 10.0), align: .Center, justify: .Center, style: v.style(ui.Style { bg: .Some(p.bezel), radius: 3.0 }) }) { mut v =>
+        draw_gpu_image(mut v, "source_img", s.source_image, mon_w, mon_h, "Source Monitor: $src_name")
+    }
+
+    // Broadcast telemetry row: Electric Blue TC | Fit | 1/2 | Duration.
+    v.row("src_tele", ui.Box { w: .Fill, align: .Center, gap: 6.0, pad: ui.Insets.xy(2.0, 2.0) }) { mut v =>
+        v.text("src_tc", "00:00:00:00", v.style(ui.Style { color: .Some(p.blue_bright), font: ui.Font { size_pt: 12.5, face: ui.FACE_MONO, explicit_face: true } }))
+        v.spacer("sp1", .Fill, .Hug)
+        poraui.chip(mut v, "src_fit", "Fit", t, poraui.Chip { size: .Sm, color: .Default })
+        poraui.chip(mut v, "src_qual", "1/2", t, poraui.Chip { size: .Sm, color: .Default })
+        v.spacer("sp2", .Fill, .Hug)
+        v.text("src_dur", dur_tc, v.style(ui.Style { color: .Some(p.muted), font: ui.Font { size_pt: 11.5, face: ui.FACE_MONO, explicit_face: true } }))
+    }
+
+    draw_monitor_ruler(mut v, "src_ruler", avail_w, 0.35, .None, .None, s.dark)
+
+    // Source transport & insert actions using PoraUI buttons.
+    v.row("src_bar", ui.Box { w: .Fill, align: .Center, justify: .Center, gap: 4.0 }) { mut v =>
+        poraui.text(mut v, "src_lbl", src_name, t, poraui.Text { size: 11.0, muted: true })
+        v.spacer("sp3", .Fill, .Hug)
+        poraui.button(mut v, "src_in", "In", t, poraui.Button { variant: .Ghost, size: .Sm, radius: .Sm, inset: .Some(6.0) }, .SetMarkIn)
+        poraui.button(mut v, "src_out", "Out", t, poraui.Button { variant: .Ghost, size: .Sm, radius: .Sm, inset: .Some(6.0) }, .SetMarkOut)
+        if mid_opt is .Some(media_id) {
+            poraui.button(mut v, "src_insert", "Insert to Timeline", t, poraui.Button { variant: .Secondary, size: .Sm, radius: .Sm, icon: .Some(.Plus), inset: .Some(8.0) }, .PlaceMedia { media_id })
+        }
+    }
+}
+
+priv fn draw_effect_controls_body(s: Model, mut v: ui.View<Msg>, w: f32) {
     let t = s.theme
     let fps = s.session.settings().fps
     let .Some(clip) = s.active_clip() else {
-        poraui.text(mut v, "no_clip", "Select a clip on the timeline or add media from the Media Bin.", t, poraui.Text { muted: true, width: .Fill })
+        poraui.empty_state(mut v, "no_clip", t, poraui.EmptyState { title: "No clip selected", description: "Select a clip on the timeline to edit Motion, Effects, and Transitions.", icon: .Some(.SlidersHorizontal) }) { mut _v => () }
         return
     }
     let start_tc = film_time.format_timecode(clip.start_tick, fps, false)
     let dur_tc = film_time.format_timecode(clip.duration_ticks, fps, false)
-    poraui.text(mut v, "clip_name", clip.name, t, poraui.Text { size: 14.0, face: ui.FACE_MEDIUM, width: .Fill })
-    poraui.text(mut v, "clip_tc", "In $start_tc · Dur $dur_tc", t, poraui.Text { size: 11.0, face: ui.FACE_MONO, muted: true, width: .Fill })
     let local = std.num.max(0i64, s.session.playhead() - clip.start_tick)
-    poraui.slider(mut v, "opacity", "Opacity", clip.transform.opacity_at(local).to_f32(), t, poraui.Slider { min: 0.0, max: 1.0, step: 0.05, width: 276.0 }) { val => .SetClipOpacity { value: val } }
-    poraui.slider(mut v, "scale", "Scale", clip.transform.scale_at(local).to_f32(), t, poraui.Slider { min: 0.25, max: 2.0, step: 0.05, width: 276.0 }) { val => .SetClipScale { value: val } }
+    let sl_w = std.f32.max(180.0, w - 16.0)
 
-    poraui.text(mut v, "trans_lbl", "Incoming Transition: ${clip.transition_in.kind.label()}", t, poraui.Text { size: 12.0, face: ui.FACE_MEDIUM, width: .Fill })
-    v.row("trans_row1", ui.Box { w: .Fill, gap: 6.0 }) { mut v =>
-        poraui.toggle_button(mut v, "tr_none", "Cut", clip.transition_in.kind == .None, t, poraui.Button { variant: .Secondary, size: .Sm }, .SetClipTransition { kind: .None })
-        poraui.toggle_button(mut v, "tr_dissolve", "Dissolve", clip.transition_in.kind == .CrossDissolve, t, poraui.Button { variant: .Secondary, size: .Sm }, .SetClipTransition { kind: .CrossDissolve })
+    v.scroll("ec_scroll", ui.Box { w: .Fill, h: .Fill, gap: 8.0 }) { mut v =>
+        v.row("ec_hdr", ui.Box { w: .Fill, align: .Center, justify: .SpaceBetween }) { mut v =>
+            poraui.text(mut v, "clip_name", clip.name, t, poraui.Text { size: 13.0, face: ui.FACE_SEMIBOLD })
+            poraui.chip(mut v, "clip_tc", "$start_tc · $dur_tc", t, poraui.Chip { size: .Sm, color: .Default })
+        }
+        poraui.slider(mut v, "opacity", "Opacity", clip.transform.opacity_at(local).to_f32(), t, poraui.Slider { min: 0.0, max: 1.0, step: 0.05, width: sl_w }) { value => .SetClipOpacity { value } }
+        poraui.slider(mut v, "scale", "Scale", clip.transform.scale_at(local).to_f32(), t, poraui.Slider { min: 0.25, max: 2.0, step: 0.05, width: sl_w }) { value => .SetClipScale { value } }
+        poraui.slider(mut v, "rot", "Rotation (°)", clip.transform.rotation_deg.to_f32(), t, poraui.Slider { min: -180.0, max: 180.0, step: 1.0, width: sl_w }) { value => .SetClipRotation { value } }
+        poraui.slider(mut v, "vig", "Vignette", clip.grade.vignette.to_f32(), t, poraui.Slider { min: 0.0, max: 1.0, step: 0.05, width: sl_w }) { value => .SetClipVignette { value } }
+        poraui.slider(mut v, "blur", "Blur", clip.grade.blur.to_f32(), t, poraui.Slider { min: 0.0, max: 4.0, step: 0.2, width: sl_w }) { value => .SetClipBlur { value } }
+        poraui.slider(mut v, "sharp", "Sharpen", clip.grade.sharpen.to_f32(), t, poraui.Slider { min: 0.0, max: 1.0, step: 0.05, width: sl_w }) { value => .SetClipSharpen { value } }
+        poraui.switch(mut v, "chroma", "Chroma Key (Green Screen)", clip.grade.chroma_key, t, poraui.Choice {}, .ToggleClipChromaKey)
+
+        poraui.text(mut v, "tr_lbl", "Incoming Transition: ${clip.transition_in.kind.label()}", t, poraui.Text { size: 11.0, muted: true })
+        v.row("tr_row", ui.Box { w: .Fill, gap: 4.0 }) { mut v =>
+            poraui.toggle_button(mut v, "tr_none", "Cut", clip.transition_in.kind == .None, t, poraui.Button { variant: .Secondary, size: .Sm, radius: .Sm }, .SetClipTransition { kind: .None })
+            poraui.toggle_button(mut v, "tr_dis", "Dissolve", clip.transition_in.kind == .CrossDissolve, t, poraui.Button { variant: .Secondary, size: .Sm, radius: .Sm }, .SetClipTransition { kind: .CrossDissolve })
+            poraui.toggle_button(mut v, "tr_dip", "Dip Black", clip.transition_in.kind == .DipToBlack, t, poraui.Button { variant: .Secondary, size: .Sm, radius: .Sm }, .SetClipTransition { kind: .DipToBlack })
+            poraui.toggle_button(mut v, "tr_wipe", "Wipe", clip.transition_in.kind == .WipeLeft, t, poraui.Button { variant: .Secondary, size: .Sm, radius: .Sm }, .SetClipTransition { kind: .WipeLeft })
+        }
+        poraui.button(mut v, "ripple_del", "Ripple Delete Clip", t, poraui.Button { variant: .DangerSoft, size: .Sm, radius: .Sm, icon: .Some(.Trash2) }, .RippleDeleteSelected)
     }
-    v.row("trans_row2", ui.Box { w: .Fill, gap: 6.0 }) { mut v =>
-        poraui.toggle_button(mut v, "tr_dip", "Dip Black", clip.transition_in.kind == .DipToBlack, t, poraui.Button { variant: .Secondary, size: .Sm }, .SetClipTransition { kind: .DipToBlack })
-        poraui.toggle_button(mut v, "tr_wipe", "Wipe Left", clip.transition_in.kind == .WipeLeft, t, poraui.Button { variant: .Secondary, size: .Sm }, .SetClipTransition { kind: .WipeLeft })
-    }
-    poraui.separator(mut v, "edit_sep", .Horizontal, t)
-    poraui.button(mut v, "ripple_del", "Ripple Delete Clip", t, poraui.Button { variant: .Danger, size: .Sm, icon: .Some(.Trash2) }, .RippleDeleteSelected)
 }
 
-priv fn draw_color_inspector(s: Model, mut v: ui.View<Msg>) {
-    let t = s.theme
-    let .Some(clip) = s.active_clip() else {
-        poraui.text(mut v, "no_grade_clip", "Select a video clip to adjust color grading.", t, poraui.Text { muted: true, width: .Fill })
-        return
-    }
-    let g = clip.grade.clone()
-    v.row("grade_top", ui.Box { w: .Fill, align: .Center, gap: 8.0 }) { mut v =>
-        poraui.switch(mut v, "grade_on", "Color Grade (${clip.name})", g.enabled, t, poraui.Choice {}, .ToggleGradeEnabled)
-    }
-    v.row("looks_row1", ui.Box { w: .Fill, gap: 4.0 }) { mut v =>
-        poraui.toggle_button(mut v, "look_none", "Natural", g.preset == .None, t, poraui.Button { variant: .Secondary, size: .Sm }, .ApplyPreset { preset: .None })
-        poraui.toggle_button(mut v, "look_warm", "Warm", g.preset == .CinemaWarm, t, poraui.Button { variant: .Secondary, size: .Sm }, .ApplyPreset { preset: .CinemaWarm })
-        poraui.toggle_button(mut v, "look_noir", "Noir", g.preset == .NoirMono, t, poraui.Button { variant: .Secondary, size: .Sm }, .ApplyPreset { preset: .NoirMono })
-    }
-    v.row("looks_row2", ui.Box { w: .Fill, gap: 4.0 }) { mut v =>
-        poraui.toggle_button(mut v, "look_teal", "Teal/Org", g.preset == .TealOrange, t, poraui.Button { variant: .Secondary, size: .Sm }, .ApplyPreset { preset: .TealOrange })
-        poraui.toggle_button(mut v, "look_vintage", "Vintage", g.preset == .VintageFade, t, poraui.Button { variant: .Secondary, size: .Sm }, .ApplyPreset { preset: .VintageFade })
-        poraui.toggle_button(mut v, "look_vivid", "Vivid", g.preset == .VividPop, t, poraui.Button { variant: .Secondary, size: .Sm }, .ApplyPreset { preset: .VividPop })
-    }
-    poraui.slider(mut v, "exposure", "Exposure (stops)", g.exposure.to_f32(), t, poraui.Slider { min: -2.0, max: 2.0, step: 0.1, width: 276.0 }) { val => .SetExposure { value: val } }
-    poraui.slider(mut v, "contrast", "Contrast", g.contrast.to_f32(), t, poraui.Slider { min: 0.4, max: 1.8, step: 0.05, width: 276.0 }) { val => .SetContrast { value: val } }
-    poraui.slider(mut v, "saturation", "Saturation", g.saturation.to_f32(), t, poraui.Slider { min: 0.0, max: 2.0, step: 0.05, width: 276.0 }) { val => .SetSaturation { value: val } }
-    poraui.slider(mut v, "temp", "White Balance (K)", g.temperature.to_f32(), t, poraui.Slider { min: 3500.0, max: 9000.0, step: 100.0, width: 276.0 }) { val => .SetTemperature { value: val } }
-    poraui.slider(mut v, "lift", "Lift (Shadows)", g.lift_r.to_f32(), t, poraui.Slider { min: -0.3, max: 0.3, step: 0.02, width: 276.0 }) { val => .SetLift { value: val } }
-    poraui.slider(mut v, "gamma", "Gamma (Midtones)", g.gamma_r.to_f32(), t, poraui.Slider { min: 0.5, max: 1.8, step: 0.05, width: 276.0 }) { val => .SetGamma { value: val } }
-    poraui.slider(mut v, "gain", "Gain (Highlights)", g.gain_r.to_f32(), t, poraui.Slider { min: 0.5, max: 1.8, step: 0.05, width: 276.0 }) { val => .SetGain { value: val } }
-    poraui.button(mut v, "reset_grade", "Reset Color Grade", t, poraui.Button { variant: .Ghost, size: .Sm, icon: .Some(.RotateCcw) }, .ResetGrade)
-}
-
-priv fn draw_audio_inspector(s: Model, mut v: ui.View<Msg>) {
+priv fn draw_audio_mixer_body(s: Model, mut v: ui.View<Msg>, w: f32) {
     let t = s.theme
     let peak_i = std.f32.round(s.meters.peak_db).to_i64()
-    poraui.card(mut v, "master_bus", t, poraui.Card { level: .Secondary, width: .Fill, padding: 10.0, gap: 6.0 }) { mut v =>
-        v.row("mb_head", ui.Box { w: .Fill, align: .Center }) { mut v =>
-            poraui.text(mut v, "mb_title", "Master Stereo Bus", t, poraui.Text { size: 12.0, face: ui.FACE_SEMIBOLD, width: .Fill })
-            poraui.chip(mut v, "peak_db", "${peak_i} dBFS", t, poraui.Chip { color: if peak_i > -3 { .Danger } else { .Success } })
-        }
-        poraui.meter(mut v, "meter_l", "Left", s.meters.peak_l, t, poraui.Progress { width: 256.0, show_value: false, color: .Success })
-        poraui.meter(mut v, "meter_r", "Right", s.meters.peak_r, t, poraui.Progress { width: 256.0, show_value: false, color: .Success })
-    }
-    if s.session.project.sequences.len() == 0 { return }
-    let seq = s.session.project.sequences[s.session.seq_idx()].clone()
-    for i in 0..seq.audio_tracks.len() {
-        let tr = seq.audio_tracks[i].clone()
-        poraui.card(mut v, "atrack_$i", t, poraui.Card { level: .Secondary, width: .Fill, padding: 10.0, gap: 6.0 }) { mut v =>
-            v.row("at_head", ui.Box { w: .Fill, align: .Center, gap: 6.0 }) { mut v =>
-                poraui.text(mut v, "at_name", "${tr.name} (${tr.clips.len()} clips)", t, poraui.Text { size: 12.0, face: ui.FACE_MEDIUM, width: .Fill })
-                poraui.toggle_button(mut v, "mute", "M", tr.muted, t, poraui.Button { variant: .Secondary, size: .Sm }, .ToggleAudioTrackMute { index: i })
-                poraui.toggle_button(mut v, "solo", "S", tr.solo, t, poraui.Button { variant: .Secondary, size: .Sm }, .ToggleAudioTrackSolo { index: i })
+    let sl_w = std.f32.max(180.0, w - 36.0)
+    v.scroll("am_scroll", ui.Box { w: .Fill, h: .Fill, gap: 8.0 }) { mut v =>
+        poraui.card(mut v, "master_bus", t, poraui.Card { level: .Secondary, padding: 10.0, gap: 6.0 }) { mut v =>
+            v.row("mb_head", ui.Box { w: .Fill, align: .Center, justify: .SpaceBetween }) { mut v =>
+                poraui.text(mut v, "mb_title", "Master Stereo Bus", t, poraui.Text { size: 12.0, face: ui.FACE_SEMIBOLD })
+                poraui.chip(mut v, "peak_db", "${peak_i} dBFS", t, poraui.Chip { size: .Sm, color: if peak_i > -3 { .Danger } else { .Success } })
             }
-            poraui.slider(mut v, "vol", "Gain (dB)", tr.volume_db.to_f32(), t, poraui.Slider { min: -36.0, max: 12.0, step: 1.0, width: 256.0 }) { db => .SetAudioTrackVolume { index: i, db } }
-            poraui.slider(mut v, "pan", "Pan", tr.pan.to_f32(), t, poraui.Slider { min: -1.0, max: 1.0, step: 0.1, width: 256.0 }) { pan => .SetAudioTrackPan { index: i, pan } }
+            poraui.meter(mut v, "meter_l", "Left", s.meters.peak_l, t, poraui.Progress { width: sl_w, show_value: false, color: .Success })
+            poraui.meter(mut v, "meter_r", "Right", s.meters.peak_r, t, poraui.Progress { width: sl_w, show_value: false, color: .Success })
+        }
+        if s.session.project.sequences.len() == 0 { return }
+        let seq = s.session.project.sequences[s.session.seq_idx()].clone()
+        for i in 0..seq.audio_tracks.len() {
+            let tr = seq.audio_tracks[i].clone()
+            poraui.card(mut v, "atrack_$i", t, poraui.Card { level: .Secondary, padding: 10.0, gap: 6.0 }) { mut v =>
+                v.row("at_head", ui.Box { w: .Fill, align: .Center, gap: 6.0 }) { mut v =>
+                    poraui.chip(mut v, "at_badge", tr.name, t, poraui.Chip { size: .Sm, color: .Success })
+                    poraui.text(mut v, "at_name", "${tr.clips.len()} clips", t, poraui.Text { size: 11.0, muted: true, width: .Fill })
+                    poraui.toggle_button(mut v, "mute", "M", tr.muted, t, poraui.Button { variant: .Secondary, size: .Sm, radius: .Sm, color: .Danger }, .ToggleAudioTrackMute { index: i })
+                    poraui.toggle_button(mut v, "solo", "S", tr.solo, t, poraui.Button { variant: .Secondary, size: .Sm, radius: .Sm, color: .Warning }, .ToggleAudioTrackSolo { index: i })
+                }
+                poraui.slider(mut v, "vol", "Gain (dB)", tr.volume_db.to_f32(), t, poraui.Slider { min: -36.0, max: 12.0, step: 1.0, width: sl_w }) { db => .SetAudioTrackVolume { index: i, db } }
+                poraui.slider(mut v, "pan", "Pan", tr.pan.to_f32(), t, poraui.Slider { min: -1.0, max: 1.0, step: 0.1, width: sl_w }) { pan => .SetAudioTrackPan { index: i, pan } }
+            }
         }
     }
 }
 
-priv fn draw_export_inspector(s: Model, mut v: ui.View<Msg>) {
+priv fn draw_program_monitor_pane(s: Model, mut v: ui.View<Msg>, w: f32) {
     let t = s.theme
-    poraui.text(mut v, "exp_desc", "Export current Program frame, audio mix, timeline interchange, or project archive.", t, poraui.Text { muted: true, width: .Fill })
-    v.row("exp_row1", ui.Box { w: .Fill, gap: 4.0 }) { mut v =>
-        poraui.toggle_button(mut v, "fmt_png", "PNG", s.export_format == 0, t, poraui.Button { variant: .Secondary, size: .Sm }, .SelectExportFormat { format: 0 })
-        poraui.toggle_button(mut v, "fmt_jpg", "JPEG", s.export_format == 1, t, poraui.Button { variant: .Secondary, size: .Sm }, .SelectExportFormat { format: 1 })
-        poraui.toggle_button(mut v, "fmt_ffv1", "FFV1", s.export_format == 2, t, poraui.Button { variant: .Secondary, size: .Sm }, .SelectExportFormat { format: 2 })
-        poraui.toggle_button(mut v, "fmt_wav", "WAV", s.export_format == 3, t, poraui.Button { variant: .Secondary, size: .Sm }, .SelectExportFormat { format: 3 })
+    let p = studio_palette(s.dark)
+    let info = s.session.info()
+    let mon_w = std.f32.min(w - 20.0, 560.0)
+    let mon_h = std.f32.min(296.0, std.f32.round(mon_w * 9.0 / 16.0))
+    let actual_w = std.f32.round(mon_h * 16.0 / 9.0)
+
+    let total_ticks = std.num.max(1i64, s.session.settings().fps.tick_of(s.total_frames())).to_f32()
+    let frac = std.f32.clamp(s.session.playhead().to_f32() / total_ticks, 0.0, 1.0)
+    let (in_f, out_f): (Option<f32>, Option<f32>) = if s.session.project.sequences.len() > 0 {
+        let seq = s.session.project.sequences[s.session.seq_idx()].clone()
+        (
+            if seq.mark_in is .Some(mi) { .Some(mi.to_f32() / total_ticks) } else { .None },
+            if seq.mark_out is .Some(mo) { .Some(mo.to_f32() / total_ticks) } else { .None }
+        )
+    } else { (.None, .None) }
+
+    v.col("program_pane", ui.Box {
+        w: .Fill, h: .Fill
+        style: v.style(ui.Style { bg: .Some(p.panel), border: .Some(p.border), border_w: 1.0 })
+    }) { mut v =>
+        v.row("pm_head", ui.Box {
+            w: .Fill, h: .Fixed(36.0), pad: ui.Insets.xy(10.0, 0.0), align: .Center, gap: 8.0
+            style: v.style(ui.Style { bg: .Some(p.panel_header), border: .Some(p.border), border_w: 1.0 })
+        }) { mut v =>
+            poraui.text(mut v, "pm_title", "Program", t, poraui.Text { size: 12.0, face: ui.FACE_SEMIBOLD })
+            v.spacer("pm_sp", .Fill, .Hug)
+            if s.playing {
+                poraui.chip(mut v, "shuttle_chip", "${s.shuttle_speed}×", t, poraui.Chip { size: .Sm, color: .Accent })
+            }
+            poraui.chip(mut v, "pm_res", "${info.width}×${info.height}", t, poraui.Chip { size: .Sm, color: .Default })
+        }
+
+        v.col("pm_body", ui.Box { w: .Fill, h: .Fill, pad: ui.Insets.all(8.0), gap: 6.0 }) { mut v =>
+            // Full-resolution GPU-textured Program Monitor inside deep `#0D0E10` bezel.
+            v.row("pm_stage", ui.Box { w: .Fill, h: .Fixed(mon_h + 10.0), align: .Center, justify: .Center, style: v.style(ui.Style { bg: .Some(p.bezel), radius: 3.0 }) }) { mut v =>
+                draw_gpu_image(mut v, "monitor_img", s.monitor_image, actual_w, mon_h, "Program Monitor")
+            }
+
+            // Broadcast blue timecode readout | Fit | 1/2 | Total duration.
+            v.row("pm_tele", ui.Box { w: .Fill, align: .Center, gap: 6.0, pad: ui.Insets.xy(2.0, 2.0) }) { mut v =>
+                v.text("tc_readout", info.playhead_tc, v.style(ui.Style { color: .Some(p.blue_bright), font: ui.Font { size_pt: 13.0, face: ui.FACE_MONO, explicit_face: true } }))
+                v.spacer("sp1", .Fill, .Hug)
+                poraui.chip(mut v, "pm_fit", "Fit", t, poraui.Chip { size: .Sm, color: .Default })
+                poraui.chip(mut v, "pm_qual", "1/2", t, poraui.Chip { size: .Sm, color: .Default })
+                v.spacer("sp2", .Fill, .Hug)
+                v.text("pm_dur", info.duration_tc, v.style(ui.Style { color: .Some(p.muted), font: ui.Font { size_pt: 11.5, face: ui.FACE_MONO, explicit_face: true } }))
+            }
+
+            draw_monitor_ruler(mut v, "pm_ruler", w - 18.0, frac, in_f, out_f, s.dark)
+
+            // Crisp PoraUI Transport Controls (Mark In/Out, Start, -1f, Play/Pause, +1f, End, Split, Mark).
+            v.row("transport", ui.Box { w: .Fill, align: .Center, justify: .Center, gap: 4.0 }) { mut v =>
+                poraui.button(mut v, "mark_in", "Mark In", t, poraui.Button { variant: .Ghost, size: .Sm, radius: .Sm, inset: .Some(6.0) }, .SetMarkIn)
+                poraui.button(mut v, "mark_out", "Mark Out", t, poraui.Button { variant: .Ghost, size: .Sm, radius: .Sm, inset: .Some(6.0) }, .SetMarkOut)
+                poraui.button(mut v, "start", "Start", t, poraui.Button { variant: .Ghost, size: .Sm, radius: .Sm, icon: .Some(.SkipBack), icon_only: true }, .SeekStart)
+                poraui.button(mut v, "prev_f", "Step Back", t, poraui.Button { variant: .Ghost, size: .Sm, radius: .Sm, icon: .Some(.ChevronLeft), icon_only: true }, .StepFrames { delta: -1 })
+                poraui.button(
+                    mut v, "play", if s.playing { "Pause" } else { "Play" }, t,
+                    poraui.Button { variant: .Primary, size: .Sm, radius: .Sm, icon: .Some(if s.playing { .Pause } else { .Play }), icon_only: true },
+                    .PlayToggle
+                )
+                poraui.button(mut v, "next_f", "Step Forward", t, poraui.Button { variant: .Ghost, size: .Sm, radius: .Sm, icon: .Some(.ChevronRight), icon_only: true }, .StepFrames { delta: 1 })
+                poraui.button(mut v, "end", "End", t, poraui.Button { variant: .Ghost, size: .Sm, radius: .Sm, icon: .Some(.SkipForward), icon_only: true }, .SeekEnd)
+                poraui.separator(mut v, "tr_sep", .Vertical, t)
+                poraui.button(mut v, "split", "Split", t, poraui.Button { variant: .Secondary, size: .Sm, radius: .Sm, icon: .Some(.Scissors), inset: .Some(8.0) }, .SplitAtPlayhead)
+                poraui.button(mut v, "marker", "Mark", t, poraui.Button { variant: .Ghost, size: .Sm, radius: .Sm, icon: .Some(.Flag), icon_only: true }, .AddMarker)
+            }
+        }
     }
-    v.row("exp_row2", ui.Box { w: .Fill, gap: 4.0 }) { mut v =>
-        poraui.toggle_button(mut v, "fmt_edl", "EDL", s.export_format == 4, t, poraui.Button { variant: .Secondary, size: .Sm }, .SelectExportFormat { format: 4 })
-        poraui.toggle_button(mut v, "fmt_fcpxml", "FCPXML", s.export_format == 5, t, poraui.Button { variant: .Secondary, size: .Sm }, .SelectExportFormat { format: 5 })
-        poraui.toggle_button(mut v, "fmt_otio", "OTIO", s.export_format == 6, t, poraui.Button { variant: .Secondary, size: .Sm }, .SelectExportFormat { format: 6 })
-        poraui.toggle_button(mut v, "fmt_bfilm", ".bfilm", s.export_format == 7, t, poraui.Button { variant: .Secondary, size: .Sm }, .SelectExportFormat { format: 7 })
-    }
-    poraui.input(mut v, "exp_path", "Output file path", s.export_path, t, poraui.Input {}) { move text => .SetExportPath { text } }
-    poraui.button(mut v, "exp_go", "Export Now", t, poraui.Button { variant: .Primary, icon: .Some(.Download) }, .TriggerExport)
 }
 
-priv fn draw_timeline(s: Model, mut v: ui.View<Msg>) {
+priv fn draw_color_workspace(s: Model, mut v: ui.View<Msg>) {
     let t = s.theme
+    let p = studio_palette(s.dark)
+
+    // Left: Lumetri Scopes (GPU Phosphor Luma Waveform + Circular Vectorscope).
+    v.col("scopes_pane", ui.Box {
+        w: .Fixed(304.0), h: .Fill
+        style: v.style(ui.Style { bg: .Some(p.panel), border: .Some(p.border), border_w: 1.0 })
+    }) { mut v =>
+        v.row("sc_head", ui.Box {
+            w: .Fill, h: .Fixed(36.0), pad: ui.Insets.xy(10.0, 0.0), align: .Center, justify: .SpaceBetween
+            style: v.style(ui.Style { bg: .Some(p.panel_header), border: .Some(p.border), border_w: 1.0 })
+        }) { mut v =>
+            poraui.text(mut v, "sc_title", "Lumetri Scopes", t, poraui.Text { size: 12.0, face: ui.FACE_SEMIBOLD })
+            let pk = std.f32.round(s.scopes.peak_luma * 100.0).to_u64()
+            let av = std.f32.round(s.scopes.avg_luma * 100.0).to_u64()
+            poraui.chip(mut v, "sc_ire", "Avg ${av}% · Pk ${pk}%", t, poraui.Chip { size: .Sm, color: .Success })
+        }
+        v.col("sc_body", ui.Box { w: .Fill, h: .Fill, pad: ui.Insets.all(10.0), gap: 10.0, align: .Center }) { mut v =>
+            v.col("wf_wrap", ui.Box { w: .Fill, gap: 4.0 }) { mut v =>
+                poraui.text(mut v, "wf_lbl", "Waveform (Luma · IRE 0–100)", t, poraui.Text { size: 11.0, muted: true })
+                draw_gpu_image(mut v, "luma_scope_img", s.luma_scope_image, 280.0, 152.0, "Luma Waveform Scope")
+            }
+            v.col("vec_wrap", ui.Box { w: .Fill, gap: 4.0, align: .Center }) { mut v =>
+                poraui.text(mut v, "vec_lbl", "Vectorscope (YUV Chroma)", t, poraui.Text { size: 11.0, muted: true })
+                draw_gpu_image(mut v, "vectorscope_img", s.vectorscope_image, 152.0, 152.0, "Vectorscope")
+            }
+        }
+    }
+
+    // Center: Large Program Monitor.
+    draw_program_monitor_pane(s, mut v, 610.0)
+
+    // Right: Lumetri Color Panel (Basic Correction + 3 GPU RGB Color Wheels).
+    v.col("color_pane", ui.Box {
+        w: .Fixed(362.0), h: .Fill
+        style: v.style(ui.Style { bg: .Some(p.panel), border: .Some(p.border), border_w: 1.0 })
+    }) { mut v =>
+        v.row("cp_head", ui.Box {
+            w: .Fill, h: .Fixed(36.0), pad: ui.Insets.xy(10.0, 0.0), align: .Center, justify: .SpaceBetween
+            style: v.style(ui.Style { bg: .Some(p.panel_header), border: .Some(p.border), border_w: 1.0 })
+        }) { mut v =>
+            poraui.text(mut v, "insp_title", "Lumetri Color", t, poraui.Text { size: 12.0, face: ui.FACE_SEMIBOLD })
+            poraui.button(mut v, "reset_grade", "Reset", t, poraui.Button { variant: .Ghost, size: .Sm, radius: .Sm, icon: .Some(.RotateCcw), inset: .Some(6.0) }, .ResetGrade)
+        }
+        v.scroll("insp_body", ui.Box { w: .Fill, h: .Fill, pad: ui.Insets.all(10.0), gap: 8.0 }) { mut v =>
+            let .Some(clip) = s.active_clip() else {
+                poraui.empty_state(mut v, "no_grade", t, poraui.EmptyState { title: "No video clip selected", description: "Select a video clip on the timeline to grade in linear light.", icon: .Some(.Palette) }) { mut _v => () }
+                return
+            }
+            let g = clip.grade.clone()
+            poraui.switch(mut v, "grade_on", "Basic Correction (${clip.name})", g.enabled, t, poraui.Choice {}, .ToggleGradeEnabled)
+            v.row("looks_row1", ui.Box { w: .Fill, gap: 4.0 }) { mut v =>
+                poraui.toggle_button(mut v, "look_none", "Natural", g.preset == .None, t, poraui.Button { variant: .Secondary, size: .Sm, radius: .Sm }, .ApplyPreset { preset: .None })
+                poraui.toggle_button(mut v, "look_warm", "Warm", g.preset == .CinemaWarm, t, poraui.Button { variant: .Secondary, size: .Sm, radius: .Sm }, .ApplyPreset { preset: .CinemaWarm })
+                poraui.toggle_button(mut v, "look_noir", "Noir", g.preset == .NoirMono, t, poraui.Button { variant: .Secondary, size: .Sm, radius: .Sm }, .ApplyPreset { preset: .NoirMono })
+            }
+            v.row("looks_row2", ui.Box { w: .Fill, gap: 4.0 }) { mut v =>
+                poraui.toggle_button(mut v, "look_teal", "Teal/Org", g.preset == .TealOrange, t, poraui.Button { variant: .Secondary, size: .Sm, radius: .Sm }, .ApplyPreset { preset: .TealOrange })
+                poraui.toggle_button(mut v, "look_vintage", "Vintage", g.preset == .VintageFade, t, poraui.Button { variant: .Secondary, size: .Sm, radius: .Sm }, .ApplyPreset { preset: .VintageFade })
+                poraui.toggle_button(mut v, "look_vivid", "Vivid", g.preset == .VividPop, t, poraui.Button { variant: .Secondary, size: .Sm, radius: .Sm }, .ApplyPreset { preset: .VividPop })
+            }
+            // Three GPU-rendered RGB Color Wheels (Shadows / Midtones / Highlights).
+            poraui.text(mut v, "wheels_lbl", "Color Wheels (Lift · Gamma · Gain)", t, poraui.Text { size: 11.0, face: ui.FACE_MEDIUM, muted: true })
+            v.row("wheels_row", ui.Box { w: .Fill, justify: .SpaceBetween, align: .Center, pad: ui.Insets.xy(6.0, 2.0) }) { mut v =>
+                v.col("w_lift", ui.Box { align: .Center, gap: 3.0 }) { mut v =>
+                    draw_gpu_image(mut v, "wheel_lift_img", s.wheel_lift_image, 76.0, 76.0, "Shadows Color Wheel")
+                    poraui.text(mut v, "wl_t", "Shadows", t, poraui.Text { size: 10.0, muted: true })
+                }
+                v.col("w_gamma", ui.Box { align: .Center, gap: 3.0 }) { mut v =>
+                    draw_gpu_image(mut v, "wheel_gamma_img", s.wheel_gamma_image, 76.0, 76.0, "Midtones Color Wheel")
+                    poraui.text(mut v, "wg_t", "Midtones", t, poraui.Text { size: 10.0, muted: true })
+                }
+                v.col("w_gain", ui.Box { align: .Center, gap: 3.0 }) { mut v =>
+                    draw_gpu_image(mut v, "wheel_gain_img", s.wheel_gain_image, 76.0, 76.0, "Highlights Color Wheel")
+                    poraui.text(mut v, "wh_t", "Highlights", t, poraui.Text { size: 10.0, muted: true })
+                }
+            }
+            poraui.slider(mut v, "exposure", "Exposure (stops)", g.exposure.to_f32(), t, poraui.Slider { min: -2.0, max: 2.0, step: 0.1, width: 320.0 }) { value => .SetExposure { value } }
+            poraui.slider(mut v, "contrast", "Contrast", g.contrast.to_f32(), t, poraui.Slider { min: 0.4, max: 1.8, step: 0.05, width: 320.0 }) { value => .SetContrast { value } }
+            poraui.slider(mut v, "saturation", "Saturation", g.saturation.to_f32(), t, poraui.Slider { min: 0.0, max: 2.0, step: 0.05, width: 320.0 }) { value => .SetSaturation { value } }
+            poraui.slider(mut v, "temp", "White Balance (K)", g.temperature.to_f32(), t, poraui.Slider { min: 3500.0, max: 9000.0, step: 100.0, width: 320.0 }) { value => .SetTemperature { value } }
+            poraui.slider(mut v, "lift", "Lift (Shadows)", g.lift_r.to_f32(), t, poraui.Slider { min: -0.3, max: 0.3, step: 0.02, width: 320.0 }) { value => .SetLift { value } }
+            poraui.slider(mut v, "gamma", "Gamma (Midtones)", g.gamma_r.to_f32(), t, poraui.Slider { min: 0.5, max: 1.8, step: 0.05, width: 320.0 }) { value => .SetGamma { value } }
+            poraui.slider(mut v, "gain", "Gain (Highlights)", g.gain_r.to_f32(), t, poraui.Slider { min: 0.5, max: 1.8, step: 0.05, width: 320.0 }) { value => .SetGain { value } }
+            poraui.slider(mut v, "vignette", "Vignette", g.vignette.to_f32(), t, poraui.Slider { min: 0.0, max: 1.0, step: 0.05, width: 320.0 }) { value => .SetClipVignette { value } }
+        }
+    }
+}
+
+priv fn draw_export_workspace(s: Model, mut v: ui.View<Msg>) {
+    let t = s.theme
+    let p = studio_palette(s.dark)
+    let info = s.session.info()
+
+    // Left: Destinations list (FilmCraft Export layout).
+    v.col("exp_dest", ui.Box {
+        w: .Fixed(224.0), h: .Fill
+        style: v.style(ui.Style { bg: .Some(p.panel), border: .Some(p.border), border_w: 1.0 })
+    }) { mut v =>
+        v.row("ed_head", ui.Box {
+            w: .Fill, h: .Fixed(36.0), pad: ui.Insets.xy(10.0, 0.0), align: .Center
+            style: v.style(ui.Style { bg: .Some(p.panel_header), border: .Some(p.border), border_w: 1.0 })
+        }) { mut v =>
+            poraui.text(mut v, "ed_t", "Destinations", t, poraui.Text { size: 12.0, face: ui.FACE_SEMIBOLD })
+        }
+        v.scroll("ed_list", ui.Box { w: .Fill, h: .Fill, pad: ui.Insets.all(8.0), gap: 4.0 }) { mut v =>
+            let names = ["PNG Still Frame", "JPEG Still Frame", "FFV1 Lossless Frame", "PNG Image Sequence", "WAV Stereo Audio", "CMX 3600 EDL", "FCPXML 1.10", "OpenTimelineIO", "Blood Film (.bfilm)"]
+            for i in 0..names.len() {
+                poraui.toggle_button(
+                    mut v, "dst_$i", names[i], s.export_format == i, t,
+                    poraui.Button { variant: .Ghost, size: .Sm, radius: .Sm, full_width: true },
+                    .SelectExportFormat { format: i }
+                )
+            }
+        }
+    }
+
+    // Center: Large crisp Program frame preview.
+    v.col("exp_prev", ui.Box {
+        w: .Fill, h: .Fill, align: .Center, justify: .Center, gap: 10.0
+        style: v.style(ui.Style { bg: .Some(p.bezel), border: .Some(p.border), border_w: 1.0 })
+    }) { mut v =>
+        draw_gpu_image(mut v, "exp_img", s.monitor_image, 624.0, 351.0, "Export Frame Preview")
+        v.row("exp_badges", ui.Box { w: .Hug, gap: 8.0 }) { mut v =>
+            poraui.chip(mut v, "b1", "${info.width}×${info.height}", t, poraui.Chip { size: .Sm, color: .Default })
+            poraui.chip(mut v, "b2", info.fps, t, poraui.Chip { size: .Sm, color: .Accent })
+            poraui.chip(mut v, "b3", "48000 Hz · Stereo", t, poraui.Chip { size: .Sm, color: .Success })
+            poraui.chip(mut v, "b4", info.duration_tc, t, poraui.Chip { size: .Sm, color: .Default })
+        }
+    }
+
+    // Right: Delivery Settings + Primary Export Button.
+    v.col("exp_cfg", ui.Box {
+        w: .Fixed(336.0), h: .Fill
+        style: v.style(ui.Style { bg: .Some(p.panel), border: .Some(p.border), border_w: 1.0 })
+    }) { mut v =>
+        v.row("ec_head", ui.Box {
+            w: .Fill, h: .Fixed(36.0), pad: ui.Insets.xy(10.0, 0.0), align: .Center
+            style: v.style(ui.Style { bg: .Some(p.panel_header), border: .Some(p.border), border_w: 1.0 })
+        }) { mut v =>
+            poraui.text(mut v, "ec_t", "Export Settings", t, poraui.Text { size: 12.0, face: ui.FACE_SEMIBOLD })
+        }
+        v.col("ec_body", ui.Box { w: .Fill, h: .Fill, pad: ui.Insets.all(12.0), gap: 10.0 }) { mut v =>
+            poraui.field(mut v, "path_f", "File Name / Output Location", true, t) { mut v =>
+                poraui.input(mut v, "exp_path", "target/export_frame.png", s.export_path, t, poraui.Input { size: .Sm }) { move text => .SetExportPath { text } }
+            }
+            poraui.field(mut v, "res_f", "Output Resolution", false, t) { mut v =>
+                v.row("r", ui.Box { w: .Fill, gap: 4.0 }) { mut v =>
+                    poraui.toggle_button(mut v, "er0", "Sequence", s.export_res == 0, t, poraui.Button { variant: .Secondary, size: .Sm, radius: .Sm }, .SelectExportRes { preset: 0 })
+                    poraui.toggle_button(mut v, "er1", "1080p", s.export_res == 1, t, poraui.Button { variant: .Secondary, size: .Sm, radius: .Sm }, .SelectExportRes { preset: 1 })
+                    poraui.toggle_button(mut v, "er2", "720p", s.export_res == 2, t, poraui.Button { variant: .Secondary, size: .Sm, radius: .Sm }, .SelectExportRes { preset: 2 })
+                    poraui.toggle_button(mut v, "er3", "4K", s.export_res == 3, t, poraui.Button { variant: .Secondary, size: .Sm, radius: .Sm }, .SelectExportRes { preset: 3 })
+                }
+            }
+            poraui.field(mut v, "rng_f", "Sequence Range", false, t) { mut v =>
+                v.row("r", ui.Box { w: .Fill, gap: 6.0 }) { mut v =>
+                    poraui.toggle_button(mut v, "rg0", "Entire Sequence", s.export_range == 0, t, poraui.Button { variant: .Secondary, size: .Sm, radius: .Sm }, .SelectExportRange { mode: 0 })
+                    poraui.toggle_button(mut v, "rg1", "In–Out Range", s.export_range == 1, t, poraui.Button { variant: .Secondary, size: .Sm, radius: .Sm }, .SelectExportRange { mode: 1 })
+                }
+            }
+            poraui.slider(mut v, "qual", "Quality (%)", s.export_quality, t, poraui.Slider { min: 50.0, max: 100.0, step: 2.0, width: 300.0 }) { quality => .SetExportQuality { quality } }
+            v.spacer("exp_sp", .Fill, .Fill)
+            poraui.button(mut v, "exp_go", "Export Now", t, poraui.Button { variant: .Primary, size: .Md, radius: .Sm, full_width: true, icon: .Some(.Download) }, .TriggerExport)
+        }
+    }
+}
+
+priv fn draw_lower_timeline_row(s: Model, mut v: ui.View<Msg>, row_h: f32) {
+    let t = s.theme
+    let p = studio_palette(s.dark)
     if s.session.project.sequences.len() == 0 { return }
     let seq = s.session.project.sequences[s.session.seq_idx()].clone()
     let fps = seq.settings.fps
     let total_f = s.total_frames()
     let cur_f = std.num.clamp(fps.frame_round(seq.playhead_tick), 0, total_f)
     let tc = film_time.format_timecode(seq.playhead_tick, fps, seq.settings.drop_frame)
-    let in_str = if seq.mark_in is .Some(mi) { film_time.format_timecode(mi, fps, seq.settings.drop_frame) } else { "--" }
-    let out_str = if seq.mark_out is .Some(mo) { film_time.format_timecode(mo, fps, seq.settings.drop_frame) } else { "--" }
+    let lane_w: f32 = 1008.0
+    let total_ticks = std.num.max(1i64, fps.tick_of(total_f)).to_f32()
+    let play_x = std.f32.clamp((seq.playhead_tick.to_f32() / total_ticks) * lane_w, 0.0, lane_w - 2.0)
+    let in_x: Option<f32> = if seq.mark_in is .Some(mi) { .Some(std.f32.clamp((mi.to_f32() / total_ticks) * lane_w, 0.0, lane_w)) } else { .None }
+    let out_x: Option<f32> = if seq.mark_out is .Some(mo) { .Some(std.f32.clamp((mo.to_f32() / total_ticks) * lane_w, 0.0, lane_w)) } else { .None }
 
-    poraui.card(mut v, "timeline", t, poraui.Card { level: .Default, width: .Fill, padding: 10.0, gap: 6.0 }) { mut v =>
-        v.row("tl_head", ui.Box { w: .Fill, align: .Center, gap: 10.0 }) { mut v =>
-            poraui.text(mut v, "tl_title", "Timeline · ${seq.name}", t, poraui.Text { size: 13.0, face: ui.FACE_SEMIBOLD })
-            poraui.chip(mut v, "tl_tc", tc, t, poraui.Chip { color: .Accent })
-            poraui.text(mut v, "tl_io", "In $in_str · Out $out_str · ${seq.markers.len()} markers", t, poraui.Text { size: 11.0, face: ui.FACE_MONO, muted: true })
-            v.spacer("tl_sp", .Fill, .Hug)
-            poraui.slider(mut v, "scrub", "Playhead", cur_f.to_f32(), t, poraui.Slider { min: 0.0, max: total_f.to_f32(), step: 1.0, width: 320.0, show_label: false }) { frame => .ScrubFrame { frame } }
+    v.row("lower_row", ui.Box { w: .Fill, h: .Fixed(row_h), gap: 1.0 }) { mut v =>
+        // 1. Far-left vertical NLE Tool Strip built with real PoraUI `toggle_button_group`!
+        v.col("tool_strip", ui.Box {
+            w: .Fixed(40.0), h: .Fill, pad: ui.Insets.xy(4.0, 6.0), align: .Center
+            style: v.style(ui.Style { bg: .Some(p.chrome), border: .Some(p.border), border_w: 1.0 })
+        }) { mut v =>
+            let items = tool_strip_items()
+            poraui.toggle_button_group(
+                mut v, "tools", items.view_of(), s.tool_keys, t,
+                poraui.ToggleButtonGroup {
+                    selection_mode: .Single, required: true, orientation: .Vertical
+                    icon_only: true, detached: true, variant: .Ghost, size: .Sm, radius: .Sm
+                }
+            ) { event => .ToolGroup { event } }
         }
-        let lane_w: f32 = 1040.0
-        let total_ticks = std.num.max(1i64, fps.tick_of(total_f)).to_f32()
-        let play_x = std.f32.clamp((seq.playhead_tick.to_f32() / total_ticks) * lane_w, 0.0, lane_w - 2.0)
 
-        // Video tracks (top to bottom: V2, V1).
-        let v_count = seq.video_tracks.len()
-        for rev in 0..v_count {
-            let ti = v_count - 1 - rev
-            let tr = seq.video_tracks[ti].clone()
-            draw_track_row(s, mut v, "v_$ti", tr, true, ti, lane_w, total_ticks, play_x)
+        // 2. Main Multi-Track Timeline Pane.
+        v.col("timeline", ui.Box {
+            w: .Fill, h: .Fill
+            style: v.style(ui.Style { bg: .Some(p.panel), border: .Some(p.border), border_w: 1.0 })
+        }) { mut v =>
+            // Timeline header strip: Title, Electric Blue TC, Snap/Link toggles, Zoom, Scrubber.
+            v.row("tl_head", ui.Box {
+                w: .Fill, h: .Fixed(34.0), pad: ui.Insets.xy(10.0, 0.0), gap: 8.0, align: .Center
+                style: v.style(ui.Style { bg: .Some(p.panel_header), border: .Some(p.border), border_w: 1.0 })
+            }) { mut v =>
+                poraui.text(mut v, "tl_title", "Timeline · ${seq.name}", t, poraui.Text { size: 12.0, face: ui.FACE_SEMIBOLD })
+                v.text("tl_tc", tc, v.style(ui.Style { color: .Some(p.blue_bright), font: ui.Font { size_pt: 12.5, face: ui.FACE_MONO, explicit_face: true } }))
+                poraui.toggle_button(mut v, "snap_btn", "Snap", s.snap_enabled, t, poraui.Button { variant: .Ghost, size: .Sm, radius: .Sm, icon: .Some(.Target), inset: .Some(6.0) }, .ToggleSnap)
+                poraui.toggle_button(mut v, "link_btn", "Link", s.linked_selection, t, poraui.Button { variant: .Ghost, size: .Sm, radius: .Sm, icon: .Some(.Link2), inset: .Some(6.0) }, .ToggleLinked)
+                v.spacer("tl_sp", .Fill, .Hug)
+                poraui.button(mut v, "z_out", "Zoom Out", t, poraui.Button { variant: .Ghost, size: .Sm, radius: .Sm, icon: .Some(.ZoomOut), icon_only: true }, .AdjustZoom { delta: -0.25 })
+                poraui.button(mut v, "z_in", "Zoom In", t, poraui.Button { variant: .Ghost, size: .Sm, radius: .Sm, icon: .Some(.ZoomIn), icon_only: true }, .AdjustZoom { delta: 0.25 })
+                poraui.slider(mut v, "scrub", "Playhead", cur_f.to_f32(), t, poraui.Slider { min: 0.0, max: total_f.to_f32(), step: 1.0, width: 220.0, show_label: false }) { frame => .ScrubFrame { frame } }
+            }
+
+            // Ruler Row (Track Header Spacer + Timecode Ruler Canvas).
+            let tl_lane_w: f32 = 1008.0
+            v.row("ruler_row", ui.Box { w: .Fill, h: .Fixed(26.0) }) { mut v =>
+                v.row("rh_pad", ui.Box {
+                    w: .Fixed(162.0), h: .Fill, pad: ui.Insets.xy(10.0, 0.0), align: .Center
+                    style: v.style(ui.Style { bg: .Some(p.chrome), border: .Some(p.border), border_w: 1.0 })
+                }) { mut v =>
+                    poraui.text(mut v, "rh_lbl", "${seq.markers.len()} markers · ${seq.clip_count()} clips", t, poraui.Text { size: 10.0, muted: true })
+                }
+                draw_timeline_ruler(mut v, tl_lane_w, total_ticks, play_x, in_x, out_x, seq.markers, s.dark)
+            }
+
+            // Video Tracks (V2 on top, V1 below) + crisp V/A divider + Audio Tracks (A1, A2).
+            v.col("tracks", ui.Box { w: .Fill, h: .Fill }) { mut v =>
+                let v_count = seq.video_tracks.len()
+                for rev in 0..v_count {
+                    let ti = v_count - 1 - rev
+                    let tr = seq.video_tracks[ti].clone()
+                    draw_video_track_row(s, mut v, "v_$ti", tr, ti, tl_lane_w, total_ticks, play_x)
+                }
+                // Crisp dark seam separating Picture tracks above from Audio tracks below.
+                v.rect("va_div", ui.Box { w: .Fill, h: .Fixed(2.0), style: v.style(ui.Style { bg: .Some(p.bezel) }) })
+                for ti in 0..seq.audio_tracks.len() {
+                    let tr = seq.audio_tracks[ti].clone()
+                    draw_audio_track_row(s, mut v, "a_$ti", tr, ti, tl_lane_w, total_ticks, play_x)
+                }
+                v.spacer("tr_fill", .Fill, .Fill)
+            }
+
+            // Bottom Mix + sequence summary strip.
+            v.row("tl_foot", ui.Box {
+                w: .Fill, h: .Fixed(22.0), pad: ui.Insets.xy(10.0, 0.0), align: .Center, justify: .SpaceBetween
+                style: v.style(ui.Style { bg: .Some(p.chrome), border: .Some(p.border), border_w: 1.0 })
+            }) { mut v =>
+                v.row("mix_l", ui.Box { w: .Fixed(140.0), justify: .SpaceBetween }) { mut v =>
+                    poraui.text(mut v, "mx_k", "Mix", t, poraui.Text { size: 10.5, muted: true })
+                    v.text("mx_v", "0.0 dB", v.style(ui.Style { color: .Some(p.blue_bright), font: ui.Font { size_pt: 10.5, face: ui.FACE_MONO, explicit_face: true } }))
+                }
+                poraui.text(mut v, "zm_lbl", "Zoom ${std.f32.round(s.timeline_zoom * 100.0).to_u64()}%", t, poraui.Text { size: 10.0, muted: true })
+            }
         }
-        // Audio tracks (A1, A2).
-        for ti in 0..seq.audio_tracks.len() {
-            let tr = seq.audio_tracks[ti].clone()
-            draw_track_row(s, mut v, "a_$ti", tr, false, ti, lane_w, total_ticks, play_x)
-        }
+
+        // 3. Right Vertical Stereo Audio VU Meter (iconic FilmCraft detail!).
+        draw_stereo_vu_meter(s, mut v, row_h)
     }
 }
 
-priv fn draw_track_row(
-    s: Model, mut v: ui.View<Msg>, row_key: str, tr: film_project.Track, is_video: bool,
-    index: u64, lane_w: f32, total_ticks: f32, play_x: f32
+priv fn draw_video_track_row(
+    s: Model, mut v: ui.View<Msg>, row_key: str, tr: film_project.Track, index: u64,
+    lane_w: f32, total_ticks: f32, play_x: f32
 ) {
     let t = s.theme
-    v.row(row_key, ui.Box { w: .Fill, h: .Fixed(30.0), gap: 8.0, align: .Center }) { mut v =>
-        v.row("hdr", ui.Box { w: .Fixed(104.0), gap: 4.0, align: .Center }) { mut v =>
-            poraui.chip(mut v, "name", tr.name, t, poraui.Chip { color: if is_video { .Accent } else { .Success } })
-            if is_video {
-                poraui.button(
-                    mut v, "vis", if tr.visible { "On" } else { "Off" }, t,
-                    poraui.Button { variant: .Ghost, size: .Sm },
-                    .ToggleVideoTrackVisible { index }
-                )
-            } else {
-                poraui.button(
-                    mut v, "mute", if tr.muted { "M" } else { "On" }, t,
-                    poraui.Button { variant: .Ghost, size: .Sm },
-                    .ToggleAudioTrackMute { index }
-                )
-            }
+    let p = studio_palette(s.dark)
+    let row_h: f32 = 58.0
+
+    v.row(row_key, ui.Box { w: .Fill, h: .Fixed(row_h) }) { mut v =>
+        // Track Header (`162px`): Blue V1/V2 badge + Lock + Eye visibility + single-line label.
+        v.row("hdr", ui.Box {
+            w: .Fixed(162.0), h: .Fill, pad: ui.Insets.xy(8.0, 0.0), gap: 4.0, align: .Center
+            style: v.style(ui.Style { bg: .Some(p.chrome), border: .Some(p.border), border_w: 1.0 })
+        }) { mut v =>
+            poraui.chip(mut v, "badge", tr.name, t, poraui.Chip { size: .Sm, color: .Accent, variant: .Primary })
+            poraui.toggle_button(mut v, "lock", "Lock ${tr.name}", tr.locked, t, poraui.Button { variant: .Ghost, size: .Sm, radius: .Sm, icon: .Some(if tr.locked { .Lock } else { .LockOpen }), icon_only: true, icon_size: .Some(12.0), min_height: 22.0 }, .ToggleVideoTrackLock { index })
+            poraui.toggle_button(mut v, "vis", "Toggle ${tr.name}", tr.visible, t, poraui.Button { variant: .Ghost, size: .Sm, radius: .Sm, icon: .Some(if tr.visible { .Eye } else { .EyeOff }), icon_only: true, icon_size: .Some(13.0), min_height: 22.0 }, .ToggleVideoTrackVisible { index })
+            poraui.text(mut v, "lbl", "Video ${index + 1}", t, poraui.Text { size: 10.0, muted: true })
         }
-        let lane_bg = if s.dark { ui.Color { r: 0.04, g: 0.045, b: 0.055, a: 1.0 } } else { ui.Color { r: 0.88, g: 0.90, b: 0.93, a: 1.0 } }
-        v.stack("lane", ui.Box { w: .Fill, h: .Fixed(28.0), style: v.style(ui.Style { bg: .Some(lane_bg), radius: 4.0, clip_children: true }) }) { mut v =>
+
+        // Video Track Lane with Filmstrip Thumbnails inside clips + bright blue playhead!
+        v.stack("lane", ui.Box {
+            w: .Fixed(lane_w), h: .Fill
+            style: v.style(ui.Style { bg: .Some(p.lane_bg), border: .Some(p.border), border_w: 1.0, clip_children: true })
+        }) { mut v =>
             v.row("clips", ui.Box { w: .Fill, h: .Fill, align: .Center }) { mut v =>
                 let cursor_px: f32 = 0.0
                 for ci in 0..tr.clips.len() {
                     let c = tr.clips[ci].clone()
                     let x0 = std.f32.clamp((c.start_tick.to_f32() / total_ticks) * lane_w, cursor_px, lane_w)
-                    let cw = std.f32.max(36.0, (c.duration_ticks.to_f32() / total_ticks) * lane_w)
-                    if x0 > cursor_px + 1.0 {
-                        v.spacer("gap_$ci", .Fixed(x0 - cursor_px), .Hug)
-                    }
+                    let cw = std.f32.max(48.0, (c.duration_ticks.to_f32() / total_ticks) * lane_w)
+                    if x0 > cursor_px + 1.0 { v.spacer("gap_$ci", .Fixed(x0 - cursor_px), .Hug) }
                     let selected = s.session.selected_clip_id == .Some(c.id)
-                    let bg = clip_bg(c.label_color, selected, s.dark)
-                    let border_col = if selected { ui.Color { r: 1.0, g: 0.85, b: 0.25, a: 1.0 } } else { ui.Color { r: 1.0, g: 1.0, b: 1.0, a: 0.18 } }
-                    let label = if c.transition_in.kind != .None { "✦ ${c.name}" } else { c.name.clone() }
-                    let clip_style = ui.Style {
-                        bg: .Some(bg)
-                        color: .Some(ui.Color { r: 0.97, g: 0.98, b: 1.0, a: 1.0 })
-                        radius: 4.0
-                        border: .Some(border_col)
-                        border_w: if selected { 2.0 } else { 1.0 }
-                        pad: ui.Insets.xy(6.0, 2.0)
-                        font: ui.Font { size_pt: 11.0, face: ui.FACE_MEDIUM, explicit_face: true }
+                    let thumb_id = s.thumb_for_media(c.media_id)
+                    let border_col = if selected { p.selected_ring } else { ui.Color { r: 0.45, g: 0.65, b: 0.88, a: 0.35 } }
+                    let border_w: f32 = if selected { 1.8 } else { 1.0 }
+                    let hdr_col = if c.label_color == "violet" { ui_hex(90, 62, 138) } else { p.clip_video_hdr }
+                    let title = if c.transition_in.kind != .None { "✦ ${c.name}" } else { c.name.clone() }
+
+                    v.stack("clip_${c.id}", ui.Box {
+                        w: .Fixed(cw), h: .Fixed(row_h - 6.0)
+                        style: v.style(ui.Style { bg: .Some(p.clip_video_body), border: .Some(border_col), border_w, radius: 3.0, clip_children: true })
+                    }) { mut v =>
+                        v.col("body", ui.Box { w: .Fill, h: .Fill }) { mut v =>
+                            // Steel-blue clip label bar.
+                            v.row("chdr", ui.Box {
+                                w: .Fill, h: .Fixed(16.0), pad: ui.Insets.xy(5.0, 0.0), align: .Center
+                                style: v.style(ui.Style { bg: .Some(hdr_col) })
+                            }) { mut v =>
+                                v.text("nm", title, v.style(ui.Style { color: .Some(ui_hex(242, 246, 252)), font: ui.Font { size_pt: 9.5, face: ui.FACE_MEDIUM, explicit_face: true } }))
+                            }
+                            // Filmstrip GPU thumbnails tiled edge-to-edge cleanly across the clip body!
+                            v.row("strip", ui.Box { w: .Fill, h: .Fill, gap: 1.0, style: v.style(ui.Style { bg: .Some(p.bezel), clip_children: true }) }) { mut v =>
+                                let th_h = row_h - 24.0
+                                let th_w = std.f32.round(th_h * 16.0 / 9.0)
+                                let count = std.num.clamp(std.f32.ceil(cw / th_w).to_u64(), 1u64, 16u64)
+                                for ti_idx in 0..count {
+                                    draw_gpu_image(mut v, "th_$ti_idx", thumb_id, th_w, th_h, c.name)
+                                }
+                            }
+                        }
+                        // Full-clip click hit target.
+                        let clear_st = v.style(ui.Style { bg: .Some(ui.Color.clear()), color: .Some(ui.Color.clear()), pad: ui.Insets.zero() })
+                        v.button_box("hit", "Select clip ${c.name}", .Fill, .Fill, clear_st, .SelectClip { clip_id: c.id })
                     }
-                    v.button_box("clip_${c.id}", label, .Fixed(cw), .Fixed(24.0), v.style(clip_style), .SelectClip { clip_id: c.id })
                     cursor_px = x0 + cw
                 }
             }
-            // Playhead vertical hairline overlay across the lane.
+            // Electric blue playhead hairline overlay.
             v.row("ph", ui.Box { w: .Fill, h: .Fill }) { mut v =>
                 v.decorative()
                 if play_x > 0.0 { v.spacer("ph_off", .Fixed(play_x), .Hug) }
-                v.rect("ph_line", ui.Box { w: .Fixed(2.0), h: .Fill, style: v.style(ui.Style { bg: .Some(ui.Color { r: 0.96, g: 0.24, b: 0.24, a: 0.95 }) }) })
+                v.rect("ph_line", ui.Box { w: .Fixed(1.5), h: .Fill, style: v.style(ui.Style { bg: .Some(p.blue_bright) }) })
             }
         }
     }
 }
 
+priv fn draw_audio_track_row(
+    s: Model, mut v: ui.View<Msg>, row_key: str, tr: film_project.Track, index: u64,
+    lane_w: f32, total_ticks: f32, play_x: f32
+) {
+    let t = s.theme
+    let p = studio_palette(s.dark)
+    let row_h: f32 = 46.0
+
+    v.row(row_key, ui.Box { w: .Fill, h: .Fixed(row_h) }) { mut v =>
+        // Track Header (`162px`): Emerald A1/A2 badge + M (Mute) + S (Solo) + single-line label.
+        v.row("hdr", ui.Box {
+            w: .Fixed(162.0), h: .Fill, pad: ui.Insets.xy(8.0, 0.0), gap: 4.0, align: .Center
+            style: v.style(ui.Style { bg: .Some(p.chrome), border: .Some(p.border), border_w: 1.0 })
+        }) { mut v =>
+            poraui.chip(mut v, "badge", tr.name, t, poraui.Chip { size: .Sm, color: .Success, variant: .Primary })
+            poraui.toggle_button(mut v, "mute", "M", tr.muted, t, poraui.Button { variant: .Secondary, size: .Sm, radius: .Sm, color: .Danger, inset: .Some(6.0), min_height: 22.0 }, .ToggleAudioTrackMute { index })
+            poraui.toggle_button(mut v, "solo", "S", tr.solo, t, poraui.Button { variant: .Secondary, size: .Sm, radius: .Sm, color: .Warning, inset: .Some(6.0), min_height: 22.0 }, .ToggleAudioTrackSolo { index })
+            poraui.text(mut v, "lbl", "Audio ${index + 1}", t, poraui.Text { size: 10.0, muted: true })
+        }
+
+        // Audio Track Lane with GPU-rendered Waveform Graphics inside clips!
+        v.stack("lane", ui.Box {
+            w: .Fixed(lane_w), h: .Fill
+            style: v.style(ui.Style { bg: .Some(p.lane_bg), border: .Some(p.border), border_w: 1.0, clip_children: true })
+        }) { mut v =>
+            v.row("clips", ui.Box { w: .Fill, h: .Fill, align: .Center }) { mut v =>
+                let cursor_px: f32 = 0.0
+                for ci in 0..tr.clips.len() {
+                    let c = tr.clips[ci].clone()
+                    let x0 = std.f32.clamp((c.start_tick.to_f32() / total_ticks) * lane_w, cursor_px, lane_w)
+                    let cw = std.f32.max(48.0, (c.duration_ticks.to_f32() / total_ticks) * lane_w)
+                    if x0 > cursor_px + 1.0 { v.spacer("gap_$ci", .Fixed(x0 - cursor_px), .Hug) }
+                    let selected = s.session.selected_clip_id == .Some(c.id)
+                    let is_music = index > 0
+                    let hdr_col = if is_music { p.clip_audio2_hdr } else { p.clip_audio1_hdr }
+                    let wave_img = if is_music { s.wave_a2_image } else { s.wave_a1_image }
+                    let border_col = if selected { p.selected_ring } else { ui.Color { r: 0.25, g: 0.72, b: 0.62, a: 0.35 } }
+
+                    v.stack("clip_${c.id}", ui.Box {
+                        w: .Fixed(cw), h: .Fixed(row_h - 6.0)
+                        style: v.style(ui.Style { bg: .Some(hdr_col), border: .Some(border_col), border_w: if selected { 1.8 } else { 1.0 }, radius: 3.0, clip_children: true })
+                    }) { mut v =>
+                        v.col("body", ui.Box { w: .Fill, h: .Fill }) { mut v =>
+                            v.row("ahdr", ui.Box { w: .Fill, h: .Fixed(14.0), pad: ui.Insets.xy(5.0, 0.0), align: .Center, style: v.style(ui.Style { bg: .Some(hdr_col) }) }) { mut v =>
+                                v.text("nm", c.name, v.style(ui.Style { color: .Some(ui_hex(236, 246, 242)), font: ui.Font { size_pt: 9.0, face: ui.FACE_MEDIUM, explicit_face: true } }))
+                            }
+                            draw_gpu_image(mut v, "wave", wave_img, cw, row_h - 22.0, "Waveform ${c.name}")
+                        }
+                        let clear_st = v.style(ui.Style { bg: .Some(ui.Color.clear()), color: .Some(ui.Color.clear()), pad: ui.Insets.zero() })
+                        v.button_box("hit", "Select audio ${c.name}", .Fill, .Fill, clear_st, .SelectClip { clip_id: c.id })
+                    }
+                    cursor_px = x0 + cw
+                }
+            }
+            v.row("ph", ui.Box { w: .Fill, h: .Fill }) { mut v =>
+                v.decorative()
+                if play_x > 0.0 { v.spacer("ph_off", .Fixed(play_x), .Hug) }
+                v.rect("ph_line", ui.Box { w: .Fixed(1.5), h: .Fill, style: v.style(ui.Style { bg: .Some(p.blue_bright) }) })
+            }
+        }
+    }
+}
+
+priv fn draw_hint_bar(s: Model, mut v: ui.View<Msg>) {
+    let t = s.theme
+    let p = studio_palette(s.dark)
+    let info = s.session.info()
+    v.row("hint_bar", ui.Box {
+        w: .Fill, h: .Fixed(22.0), pad: ui.Insets.xy(10.0, 0.0), align: .Center, justify: .SpaceBetween
+        style: v.style(ui.Style { bg: .Some(p.well), border: .Some(p.border), border_w: 1.0 })
+    }) { mut v =>
+        poraui.text(mut v, "hint_text", s.tool.hint(), t, poraui.Text { size: 10.5, muted: true })
+        poraui.text(mut v, "hint_stats", "${info.video_tracks}V + ${info.audio_tracks}A · ${info.clip_count} clips · 48 kHz Stereo", t, poraui.Text { size: 10.5, face: ui.FACE_MONO, muted: true })
+    }
+}
+
 impl ui.App<Msg> for Model {
     fn draw(s: Model, mut v: ui.View<Msg>) {
-        let t = s.theme
-        poraui.page(mut v, "page", t) { mut v =>
-            v.col("shell", ui.Box { w: .Fill, h: .Fill, gap: 10.0, pad: ui.Insets.all(14.0) }) { mut v =>
-                draw_header(s, mut v)
-                if !s.notice.is_empty() {
-                    poraui.alert(mut v, "notice", t, poraui.Alert { title: s.notice.clone(), color: s.notice_color }, .Some(.DismissNotice))
+        let p = studio_palette(s.dark)
+        // Full-viewport root stack so PoraUI modals, command palette, and toasts overlay cleanly!
+        v.stack("page", ui.Box { w: .Fill, h: .Fill, style: v.style(ui.Style { bg: .Some(p.well) }) }) { mut v =>
+            v.col("shell", ui.Box { w: .Fill, h: .Fill, gap: 1.0 }) { mut v =>
+                draw_top_bar(s, mut v)
+
+                if s.workspace_tab == 3 {
+                    // Export workspace fills the full canvas above the hint bar (like FilmCraft Export).
+                    v.row("workspace", ui.Box { w: .Fill, h: .Fill, gap: 1.0 }) { mut v =>
+                        draw_export_workspace(s, mut v)
+                    }
+                } else {
+                    // Upper docked split row (456px) + Lower timeline & VU meter row (302px).
+                    v.row("workspace", ui.Box { w: .Fill, h: .Fixed(456.0), gap: 1.0 }) { mut v =>
+                        if s.workspace_tab == 1 {
+                            draw_color_workspace(s, mut v)
+                        } else {
+                            draw_left_pane(s, mut v, 352.0)
+                            draw_middle_pane(s, mut v, 456.0)
+                            draw_program_monitor_pane(s, mut v, 470.0)
+                        }
+                    }
+                    draw_lower_timeline_row(s, mut v, 300.0)
                 }
-                v.row("workspace", ui.Box { w: .Fill, h: .Fill, gap: 10.0 }) { mut v =>
-                    draw_media_bin(s, mut v)
-                    draw_center_monitor(s, mut v)
-                    draw_inspector(s, mut v)
-                }
-                draw_timeline(s, mut v)
+
+                draw_hint_bar(s, mut v)
             }
+            // PoraUI Overlays: Modals, Command Palette, and Floating Toast Region.
+            draw_overlays(s, mut v)
         }
     }
 
