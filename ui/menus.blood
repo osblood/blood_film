@@ -1,0 +1,206 @@
+/// Desktop menu bar, `poraui.popover` dropdowns, macOS traffic-light spacer, and NLE keyboard shortcuts for `hfilm_ui`.
+namespace hfilm_ui
+
+/// One line of a dropdown menu. An empty label renders as a horizontal separator.
+pub struct MenuItem {
+    pub label: str = ""
+    pub hint: str = ""
+    pub act: Msg = .NoOp
+    pub off: bool = false
+}
+
+pub const MENUS: [str; 5] = ["File", "Edit", "Clip", "Sequence", "View"]
+priv fn menu_width(i: u64) -> f32 { if i == 3 { 74.0 } else { 50.0 } }
+priv fn menu_x(i: u64) -> f32 {
+    let x = window_buttons()
+    for k in 0..i { x += menu_width(k) }
+    x
+}
+
+/// Reserve room at the left of the header for macOS traffic-light window buttons.
+pub fn window_buttons() -> f32 { if std.os.macos() { 84.0 } else { 12.0 } }
+
+priv fn go(label: str, act: Msg, hint: str = "", off: bool = false) -> MenuItem {
+    MenuItem { label: label.clone(), hint: hint.clone(), act: act.clone(), off }
+}
+priv fn line() -> MenuItem { MenuItem {} }
+
+/// Populate each desktop NLE menu based on current selection, playback, and history state.
+pub fn menu_items(s: Model, menu: u64) -> Vec<MenuItem> {
+    let info = s.session.info()
+    let has_clip = s.active_clip().is_some()
+    match menu {
+        // File
+        0 => [
+            go("New Project…", .OpenModal { modal: .NewProject }, "⌘N"),
+            go("Open Project…", .OpenModal { modal: .OpenProject }, "⌘O"),
+            line(),
+            go("Save Project As…", .OpenModal { modal: .SaveProject }, "⌘S"),
+            go("Import Media…", .OpenModal { modal: .ImportMedia }, "⌘I"),
+            line(),
+            go("Export & Render…", .OpenModal { modal: .ExportModal }, "⇧⌘E"),
+            go("Export Markers CSV", .ExportMarkersCsv),
+            go("Export Captions (SRT)", .ExportCaptionsSrt),
+        ]
+        // Edit
+        1 => [
+            go("Undo", .Undo, "⌘Z", !info.can_undo),
+            go("Redo", .Redo, "⇧⌘Z", !info.can_redo),
+            line(),
+            go("Razor Split at Playhead", .SplitAtPlayhead, "C"),
+            go("Ripple Delete Selected", .RippleDeleteSelected, "⌫", !has_clip),
+            go("Duplicate Selected Clip", .DuplicateSelected, "⌘D", !has_clip),
+            line(),
+            go("Lift In–Out Range", .LiftRange, ";"),
+            go("Extract In–Out Range", .ExtractRange, "'"),
+            line(),
+            go("Command Palette…", .OpenPalette, "⌘K"),
+        ]
+        // Clip
+        2 => [
+            go("Toggle Clip Enabled", .ToggleClipEnabled, "", !has_clip),
+            go("Ripple Trim Head to Playhead", .RippleTrimEdge { trim_head: true }, "Q", !has_clip),
+            go("Ripple Trim Tail to Playhead", .RippleTrimEdge { trim_head: false }, "W", !has_clip),
+            line(),
+            go("Add Cross Dissolve", .SetClipTransition { kind: .CrossDissolve }, "", !has_clip),
+            go("Add Dip to Black", .SetClipTransition { kind: .DipToBlack }, "", !has_clip),
+            line(),
+            go("Apply Cinema Warm Look", .ApplyPreset { preset: .CinemaWarm }, "", !has_clip),
+            go("Apply Noir Mono Look", .ApplyPreset { preset: .NoirMono }, "", !has_clip),
+            go("Reset Color Grade", .ResetGrade, "", !has_clip),
+        ]
+        // Sequence
+        3 => [
+            go(if s.playing { "Pause" } else { "Play" }, .PlayToggle, "Space"),
+            go("Jump to Start", .SeekStart, "Home"),
+            go("Jump to End", .SeekEnd, "End"),
+            line(),
+            go("Mark In", .SetMarkIn, "I"),
+            go("Mark Out", .SetMarkOut, "O"),
+            go("Add Marker at Playhead", .AddMarker, "M"),
+            line(),
+            go("Close Gap at Playhead", .CloseGap),
+            go("Normalize Audio Mix", .NormalizeAudio),
+        ]
+        // View
+        _ => [
+            go("Zoom Timeline In", .AdjustZoom { delta: 0.25 }, "⌘+"),
+            go("Zoom Timeline Out", .AdjustZoom { delta: -0.25 }, "⌘−"),
+            line(),
+            go(if s.snap_enabled { "Disable Timeline Snap" } else { "Enable Timeline Snap" }, .ToggleSnap, "S"),
+            go(if s.linked_selection { "Unlink A/V Selection" } else { "Link A/V Selection" }, .ToggleLinked),
+            line(),
+            go("Keyboard Shortcuts…", .OpenModal { modal: .Shortcuts }, "?"),
+            go(if s.dark { "Light Appearance" } else { "Dark Appearance" }, .ToggleTheme),
+        ]
+    }
+}
+
+priv fn line_button(mut v: ui.View<Msg>, key: str, t: poraui.theme.Theme, label: str, hint: str, off: bool, act: Msg) {
+    let over = poraui.core.RgbaColor { r: t.accent.r, g: t.accent.g, b: t.accent.b, a: 0.14 }
+    v.stack(key, ui.Box { w: .Fill, h: .Fixed(26.0), style: v.style(ui.Style { opacity: if off { 0.4 } else { 1.0 } }) }) { mut v =>
+        v.row("face", ui.Box { w: .Fill, h: .Fill, pad: ui.Insets.xy(8.0, 0.0), gap: 8.0, align: .Center }) { mut v =>
+            poraui.text(mut v, "label", label, t, poraui.Text { size: 12.5 })
+            v.spacer("s", .Fill, .Hug)
+            if !hint.is_empty() { poraui.text(mut v, "hint", hint, t, poraui.Text { size: 11.0, muted: true }) }
+        }
+        if !off {
+            let clear = ui.Color.clear()
+            let st = v.style(ui.Style { bg: .Some(clear), color: .Some(clear), hover_bg: .Some(poraui.ink(over)), radius: 5.0, pad: ui.Insets.zero() })
+            v.button_box("hit", label, .Fill, .Fill, st, act.clone())
+        }
+    }
+}
+
+/// Draw the top-level NLE menu bar (`File`, `Edit`, `Clip`, `Sequence`, `View`).
+pub fn draw_menu_bar(s: Model, mut v: ui.View<Msg>) {
+    let t = s.theme
+    v.row("menus", ui.Box { w: .Hug, align: .Center }) { mut v =>
+        for i in 0..MENUS.len() {
+            let open = s.menu == .Some(i)
+            let st = v.style(ui.Style {
+                bg: .Some(if open { poraui.ink(t.default) } else { ui.Color.clear() })
+                hover_bg: .Some(poraui.ink(t.default))
+                color: .Some(poraui.ink(t.foreground))
+                radius: 6.0
+                pad: ui.Insets.zero()
+                font: ui.Font { size_pt: 12.5, face: ui.FACE_MEDIUM, align: .Center }
+            })
+            v.button_box("menu_${MENUS[i]}", MENUS[i], .Fixed(menu_width(i)), .Fixed(26.0), st, .ToggleMenu { idx: i })
+        }
+    }
+}
+
+/// Draw the active dropdown menu using `poraui.popover`.
+pub fn draw_open_menu(s: Model, mut v: ui.View<Msg>) {
+    let .Some(menu) = s.menu else { return }
+    let t = s.theme
+    let items = menu_items(s, menu)
+    let high: f32 = 12.0
+    for it in items { high += if it.label.is_empty() { 9.0 } else { 26.0 } }
+    let anchor = ui.Rect { x: menu_x(menu), y: 8.0, w: menu_width(menu), h: 26.0 }
+    let tall = std.f32.min(high, v.vp().h - 70.0)
+    poraui.popover(mut v, "menu_open", t, poraui.Popover { anchor, width: 256.0, height: tall, padding: 6.0, offset: 4.0 }, .CloseMenu) { mut v =>
+        v.scroll("items", ui.Box { w: .Fill, h: .Fixed(tall - 12.0) }) { mut v =>
+            for i in 0..items.len() {
+                let it = items[i]
+                if it.label.is_empty() {
+                    v.col("gap_$i", ui.Box { w: .Fill, h: .Fixed(9.0), justify: .Center }) { mut v =>
+                        poraui.separator(mut v, "line", .Horizontal, t)
+                    }
+                } else {
+                    line_button(mut v, "item_$i", t, it.label, it.hint, it.off, .PickMenu { menu, idx: i })
+                }
+            }
+        }
+    }
+}
+
+priv fn hot(mut v: ui.View<Msg>, ch: u8, act: Msg) { v.key(.Char { ch: ch.to_u32() }, ui.Mods {}, act.clone()) }
+priv fn hot_cmd(mut v: ui.View<Msg>, ch: u8, act: Msg, shift: bool = false) { v.key(.Char { ch: ch.to_u32() }, ui.Mods { cmd: true, shift }, act.clone()) }
+
+/// Standard NLE keyboard shortcuts (`Space`, `J/K/L`, `I/O`, `V/C/B/Y/H/T`, `Q/W`, `M`, `;`/`'`, arrows, `⌘` combos).
+pub fn declare_keys(s: Model, mut v: ui.View<Msg>) {
+    if s.active_modal != .None || s.palette.overlay.open || s.menu.is_some() { return }
+    // Transport & J/K/L Shuttle
+    v.key(.Char { ch: 32u32 }, ui.Mods {}, .PlayToggle)
+    hot(mut v, 'j', .Shuttle { dir: -1 })
+    hot(mut v, 'k', .Shuttle { dir: 0 })
+    hot(mut v, 'l', .Shuttle { dir: 1 })
+    v.key(.Left, ui.Mods {}, .StepFrames { delta: -1 })
+    v.key(.Right, ui.Mods {}, .StepFrames { delta: 1 })
+    v.key(.Left, ui.Mods { shift: true }, .StepFrames { delta: -5 })
+    v.key(.Right, ui.Mods { shift: true }, .StepFrames { delta: 5 })
+    // Marks, Markers, Trim & Three-Point Edit
+    hot(mut v, 'i', .SetMarkIn)
+    hot(mut v, 'o', .SetMarkOut)
+    hot(mut v, 'm', .AddMarker)
+    hot(mut v, 'q', .RippleTrimEdge { trim_head: true })
+    hot(mut v, 'w', .RippleTrimEdge { trim_head: false })
+    hot(mut v, ';', .LiftRange)
+    hot(mut v, '\'', .ExtractRange)
+    // Tools
+    hot(mut v, 'v', .SelectTool { tool: .Select })
+    hot(mut v, 'c', .SelectTool { tool: .Razor })
+    hot(mut v, 'b', .SelectTool { tool: .Trim })
+    hot(mut v, 'y', .SelectTool { tool: .Slip })
+    hot(mut v, 'h', .SelectTool { tool: .Hand })
+    hot(mut v, 't', .SelectTool { tool: .Text })
+    hot(mut v, 's', .ToggleSnap)
+    // Cmd shortcuts
+    hot_cmd(mut v, 'n', .OpenModal { modal: .NewProject })
+    hot_cmd(mut v, 'o', .OpenModal { modal: .OpenProject })
+    hot_cmd(mut v, 's', .OpenModal { modal: .SaveProject })
+    hot_cmd(mut v, 'i', .OpenModal { modal: .ImportMedia })
+    hot_cmd(mut v, 'e', .OpenModal { modal: .ExportModal }, true)
+    hot_cmd(mut v, 'z', .Undo)
+    hot_cmd(mut v, 'z', .Redo, true)
+    hot_cmd(mut v, 'd', .DuplicateSelected)
+    hot_cmd(mut v, 'k', .OpenPalette)
+    hot_cmd(mut v, '=', .AdjustZoom { delta: 0.25 })
+    hot_cmd(mut v, '-', .AdjustZoom { delta: -0.25 })
+    if s.active_clip().is_some() {
+        v.key(.Backspace, ui.Mods {}, .RippleDeleteSelected)
+        v.key(.Delete, ui.Mods {}, .RippleDeleteSelected)
+    }
+}

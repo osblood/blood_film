@@ -5,6 +5,7 @@ namespace hfilm_ui
 /// Render any active PoraUI modal, command palette, and floating toast region on top of the root stack.
 pub fn draw_overlays(s: Model, mut v: ui.View<Msg>) {
     let t = s.theme
+    draw_open_menu(s, mut v)
     match s.active_modal {
         .NewProject => draw_new_project_modal(s, mut v)
         .OpenProject => draw_open_project_modal(s, mut v)
@@ -14,10 +15,12 @@ pub fn draw_overlays(s: Model, mut v: ui.View<Msg>) {
         .Shortcuts => draw_shortcuts_modal(s, mut v)
         .None => ()
     }
-    poraui.command_palette(
-        mut v, "cmd_palette", s.palette, t,
-        poraui.Picker { width: 520.0, rows: 8, row_height: 44.0 }
-    ) { move event => .PaletteEvent { event } }
+    if s.palette.overlay.open {
+        poraui.command_palette(
+            mut v, "cmd_palette", s.palette, t,
+            poraui.Picker { width: 520.0, rows: 8, row_height: 44.0 }
+        ) { move event => .PaletteEvent { event } }
+    }
 
     poraui.toast_region(mut v, "toasts", s.toasts.view_of(), t) { key => .DismissToast { key: key.clone() } }
 }

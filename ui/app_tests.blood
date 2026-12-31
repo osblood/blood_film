@@ -77,7 +77,9 @@ test "audio workspace mute toggle updates track state and meters" {
 
 test "new project modal creates a 4K 60fps project cleanly" {
     let h = open_scene("timeline", true)
-    assert h.click("page/shell/header/file_new")
+    assert h.click("page/shell/header/menus/menu_File")
+    let _ = h.settle(30)
+    assert h.click("page/menu_open/place/panel/items/item_0/hit")
     let _ = h.settle(30)
     assert h.model.active_modal == .NewProject
 
@@ -152,4 +154,16 @@ test "audio workspace normalizes mix and switches track automation and DSP" {
     assert h.click("page/shell/workspace/mid_pane/mp_body/am_scroll/atrack_0/dsp_rack/eq_en")
     h.redraw()
     assert h.model.session.project.sequences[0].audio_tracks[0].dsp.eq_enabled
+}
+
+test "desktop menu bar opens File popover and launches New Project modal" {
+    let h = open_scene("timeline", true)
+    assert h.click("page/shell/header/menus/menu_File")
+    let _ = h.settle(30)
+    assert h.model.menu == .Some(0)
+
+    assert h.click("page/menu_open/place/panel/items/item_0/hit")
+    let _ = h.settle(30)
+    assert h.model.menu.is_none()
+    assert h.model.active_modal == .NewProject
 }

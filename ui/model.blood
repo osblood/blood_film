@@ -88,6 +88,11 @@ pub enum DiskOp {
 
 /// Every interactive user action in Blood Film.
 pub enum Msg {
+    NoOp
+    ToggleMenu { idx: u64 }
+    CloseMenu
+    PickMenu { menu: u64, idx: u64 }
+    SelectTool { tool: ToolKind }
     /// Navigation & tabs (`poraui.tabs`)
     WorkspaceNav { nav: poraui.Navigation }
     LeftTabNav { nav: poraui.Navigation }
@@ -317,8 +322,9 @@ pub struct Model {
     pub new_caption_text: str = ""
     pub caption_path: str = "target/captions.srt"
 
-    /// Active PoraUI modal & Command Palette state.
+    /// Active PoraUI modal, menu & Command Palette state.
     pub active_modal: ActiveModal = .None
+    pub menu: Option<u64> = .None
     pub palette: poraui.PickerState
     /// New Project modal form state.
     pub new_proj_name: str = "New Cinema Cut"
@@ -698,6 +704,25 @@ priv fn run_palette_command(mut s: Model, key: str) {
 /// Update model state in response to `msg`.
 pub fn apply_msg(mut s: Model, msg: Msg, mut cmds: ui.Cmds<Msg>) {
     match msg {
+        .NoOp => ()
+        .ToggleMenu { idx } => {
+            s.menu = if s.menu == .Some(idx) { .None } else { .Some(idx) }
+        }
+        .CloseMenu => { s.menu = .None }
+        .PickMenu { menu, idx } => {
+            let act: Option<Msg> = {
+                let items = menu_items(s, menu)
+                if idx < items.len() && !items[idx].off && !items[idx].label.is_empty() {
+                    .Some(items[idx].act.clone())
+                } else { .None }
+            }
+            s.menu = .None
+            if act is .Some(next) { apply_msg(mut s, next, mut cmds) }
+        }
+        .SelectTool { tool } => {
+            s.tool = tool
+            let _ = s.tool_keys.activate(tool.key(), .Single, .Toggle, true)
+        }
         .WorkspaceNav { nav } => {
             let idx = nav.focus(mut cmds)
             s.workspace_tab = idx

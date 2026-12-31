@@ -11,18 +11,13 @@ priv fn draw_top_bar(s: Model, mut v: ui.View<Msg>) {
     let info = s.session.info()
 
     v.row("header", ui.Box {
-        w: .Fill, h: .Fixed(38.0)
-        pad: ui.Insets.xy(10.0, 0.0), gap: 8.0, align: .Center
+        w: .Fill, h: .Fixed(42.0)
+        pad: ui.Insets { left: 0.0, top: 0.0, right: 10.0, bottom: 0.0, specified: true }, gap: 6.0, align: .Center
         style: v.style(ui.Style { bg: .Some(p.chrome), border: .Some(p.border), border_w: 1.0 })
     }) { mut v =>
-        // Brand & compact file actions using real PoraUI buttons.
-        poraui.pora_icon(mut v, "brand_icon", .Film, 18.0, t.accent, "")
-        poraui.text(mut v, "brand_title", "Blood Film", t, poraui.Text { size: 13.0, face: ui.FACE_SEMIBOLD })
-        poraui.separator(mut v, "h_sep0", .Vertical, t)
-        poraui.button(mut v, "file_new", "New", t, poraui.Button { variant: .Ghost, size: .Sm, radius: .Sm, inset: .Some(8.0) }, .OpenModal { modal: .NewProject })
-        poraui.button(mut v, "file_open", "Open", t, poraui.Button { variant: .Ghost, size: .Sm, radius: .Sm, inset: .Some(8.0) }, .OpenModal { modal: .OpenProject })
-        poraui.button(mut v, "file_save", if s.session.dirty { "Save •" } else { "Save" }, t, poraui.Button { variant: .Ghost, size: .Sm, radius: .Sm, inset: .Some(8.0) }, .OpenModal { modal: .SaveProject })
-        poraui.button(mut v, "file_import", "Import", t, poraui.Button { variant: .Ghost, size: .Sm, radius: .Sm, inset: .Some(8.0) }, .OpenModal { modal: .ImportMedia })
+        // Reserve space for macOS traffic-light window buttons, then show desktop menu bar.
+        v.spacer("window_buttons", .Fixed(window_buttons()), .Hug)
+        draw_menu_bar(s, mut v)
 
         v.spacer("sp_l", .Fill, .Hug)
 
@@ -781,7 +776,8 @@ impl ui.App<Msg> for Model {
 
                 draw_hint_bar(s, mut v)
             }
-            // PoraUI Overlays: Modals, Command Palette, and Floating Toast Region.
+            declare_keys(s, mut v)
+            // PoraUI Overlays: Dropdown Menus, Modals, Command Palette, and Floating Toast Region.
             draw_overlays(s, mut v)
         }
     }
