@@ -38,7 +38,7 @@ Using `poraui.scene.Harness` without opening a display window, `ui/app_tests.blo
 - Adding a Color Bars generator from the Media Bin into an empty project.
 - Switching to the Color workspace, applying creative look presets, toggling all 6 Lumetri sections, toggling HSL Show Key Matte, resetting color grade, and verifying live pixel changes in `preview`.
 - Toggling between Dark and Light broadcast themes via header button and `View` menu.
-- Audio workspace track mute, `-14 LUFS` normalization, automation modes (`Read`/`Latch`/`Touch`/`Write`), and Per-Track DSP rack switches.
+- Audio workspace track mute, the button `-14 LUFS`, automation modes (`Read`/`Latch`/`Touch`/`Write`), and Per-Track DSP rack switches. This tests the controls, and not the sound: several of them have no effect on it yet.
 - New Project modal (4K 60fps creation), Export modal (EDL selection & render queuing), Export workspace (FCPXML, 4K, In–Out range), and Command Palette.
 - Desktop menu bar popovers across all five menus (`File`, `Edit`, `Clip`, `Sequence`, `View`).
 - NLE keyboard shortcuts (`J`/`K`/`L` multi-speed shuttle, `V`/`C`/`B`/`Y` tools, `I`/`O` marks, `→`, `,` insert edit, `Home`, and `?` shortcuts modal).

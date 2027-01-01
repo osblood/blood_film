@@ -28,12 +28,12 @@ Every runtime entry point sits cleanly above the same five pure-Blood libraries 
 
 ## Subsystem Capability Breakdown
 
-Blood Film ships native support for broadcast frame rates, multi-stage linear-light color grading, per-track audio DSP, delivery formats, and headless visual verification without external plugins or ffmpeg wrappers:
+Blood Film ships native support for broadcast frame rates, multi-stage linear-light color grading, per-track audio controls, delivery formats, and headless visual verification without external plugins or ffmpeg wrappers. Of the six audio controls in the chart, the compressor works, the EQ changes only the volume, and the others have no effect or hardly any yet: see [Colour and audio](04_color_and_audio.md):
 
 ```chart
 type  = "bar"
 title = "Blood Film Built-In Capabilities by Subsystem"
-x     = ["Frame Rates", "Lumetri Stages", "Creative Looks", "Audio DSP FX", "Export Formats", "Snap Scenes"]
+x     = ["Frame Rates", "Lumetri Stages", "Creative Looks", "Audio Controls", "Export Formats", "Snap Scenes"]
 
 [[series]]
 name = "Built-In Count"
@@ -46,7 +46,7 @@ data = [8, 6, 8, 6, 9, 9]
 |---|---|---|
 | `film_time` (`lib/film_time`) | `timeline` | Integer ticks (`254_016_000_000/s`), `FrameRate` presets, `TimeRange`, SMPTE NDF/DF timecode, snapping, and `KeyTrack` easing |
 | `film_project` (`lib/film_project`) | `film_time`, `color` | Document model (`Project`, `Sequence`, `Track`, `Clip`, `MediaItem`, `ColorGrade`, `Transform`, `AudioParams`, `TrackDsp`, `Caption`, `Marker`), edit algebra, validation, `History`, and `Project.demo()` |
-| `film_render` (`lib/film_render`) | `film_time`, `film_project`, `color`, `image`, `audio`, `ffv1` | Procedural generators, 5x7 bitmap title cards, still image decoding, linear-light color grading (6 Lumetri stages), transitions, luma waveform and vectorscope analysis, stereo audio mixer and DSP, and PNG/JPEG/BMP/FFV1/WAV encoders |
+| `film_render` (`lib/film_render`) | `film_time`, `film_project`, `color`, `image`, `audio`, `ffv1` | Procedural generators, 5x7 bitmap title cards, still image decoding, linear-light color grading (6 Lumetri stages), transitions, luma waveform and vectorscope analysis, stereo audio mixer with a compressor, and PNG/JPEG/BMP/FFV1/WAV encoders |
 | `film_io` (`lib/film_io`) | `film_time`, `film_project`, `film_render`, `zip` | `.bfilm` ZIP/JSON persistence, CMX 3600 EDL export and import, FCPXML 1.10 export, OTIO JSON export, Markers CSV, SRT/WebVTT captions, image-sequence and WAV writers |
 | `film_engine` (`lib/film_engine`) | `film_time`, `film_project`, `film_render`, `film_io` | Unified `Session`, typed JSON command registry (`Session.execute`), and JSONL script runner (`Session.run_script`) |
 | `film_server` (`server/`) | `film_*`, `rpcbin`, `command_line` | Headless `hfilm` binary: OSchema RPC server (`--server`), Hero service lifecycle commands, and full headless CLI — zero UI/GPU dependencies |

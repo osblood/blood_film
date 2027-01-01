@@ -11,8 +11,10 @@ The top header bar reserves space for macOS window controls and exposes five des
 | **File** | New Project (`⌘N`), Open Project (`⌘O`), Save Project As (`⌘S`), Import Media (`⌘I`), Export & Render (`⇧⌘E`), Export Markers CSV, Export Captions (SRT) |
 | **Edit** | Undo (`⌘Z`), Redo (`⇧⌘Z`), Razor Split at Playhead, Ripple Delete Selected (`⌫`), Duplicate Selected Clip (`⌘D`), Lift (`;`), Extract (`'`), Command Palette (`⌘K`) |
 | **Clip** | Toggle Clip Enabled, Ripple Trim Head (`Q`) / Tail (`W`), Add Cross Dissolve / Dip to Black, Apply Cinema Warm / Noir Mono Look, Reset Color Grade |
-| **Sequence** | Play/Pause (`Space`), Jump to Start (`Home`), Jump to End (`End`), Mark In (`I`), Mark Out (`O`), Add Marker (`M`), Close Gap at Playhead, Normalize Audio Mix |
+| **Sequence** | Play/Pause (`Space`), Jump to Start (`Home`), Jump to End (`End`), Mark In (`I`), Mark Out (`O`), Add Marker (`M`), Close Gap at Playhead, Normalize Audio Mix (by its peak) |
 | **View** | Zoom Timeline In (`⌘+`) / Out (`⌘−`), Enable/Disable Timeline Snap (`S`), Link/Unlink A/V Selection, Keyboard Shortcuts (`?`), Light/Dark Appearance |
+
+Switch between light and dark with the sun/moon button in the header, with `View -> Light/Dark Appearance`, or in the Command Palette (`⌘K` -> `Toggle Dark / Light Theme`). It is one setting for all Blood windows, kept in `~/.config/hero-blood/theme.env` (`THEME_DARK=true` or `false`). Switch it in any of them, and the open ones follow within a second.
 
 ## NLE Keyboard Shortcuts
 
@@ -58,7 +60,7 @@ Switching the left pane to **Text** and the center pane to **Effect Controls** e
 
 ## Exact Integer Time Base
 
-`film_time.TICKS_PER_SECOND` is `254_016_000_000`. Because every standard frame rate and audio sample rate divides this constant cleanly, frame and sample boundaries are exact integers:
+`film_time.TICKS_PER_SECOND` is `254_016_000_000`. Because every standard frame rate and audio sample rate (8 kHz to 192 kHz) divides this constant cleanly, frame and sample boundaries are exact integers:
 
 | Preset | Rational Rate | Ticks per Frame | Timecode Base | Drop-Frame |
 |---|---|---|---|---|

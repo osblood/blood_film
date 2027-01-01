@@ -61,14 +61,14 @@ Click the **Color** tab in the top header to enter the 3-column grading studio. 
    - **Vectorscope (YUV Chroma):** Confirm color cast direction and ensure saturation stays clean around the center reticle.
 4. Refine tonal shape with **RGB Curves**, push shadows/midtones/highlights with **Color Wheels & Match**, isolate a specific hue with **HSL Secondary** (toggle **Show Key Matte** to inspect the exact selection), or add subtle edge framing with **Vignette**.
 
-## Step 6 — Mix Audio and Hit Broadcast Loudness (`-14 LUFS`)
+## Step 6 — Mix the Sound
 
 Click the **Audio** tab in the top header to open the **Audio Mixer** while keeping the Program Monitor, Timeline, and right-docked **Vertical Stereo VU Meter** visible:
 
 1. Check the **Master Stereo Bus** peak readout (`dBFS`) and Left/Right bars at the top of the mixer.
-2. On each audio track (`A1`, `A2`, ...), adjust **Gain (dB)** and **Pan**, use **`M`** (Mute) or **`S`** (Solo) to audition individual stems, and choose an automation mode (`Read`, `Latch`, `Touch`, `Write`).
-3. Click **DSP Rack** on a track to shape dialogue or music with the **3-Band Parametric EQ**, **High-Pass Filter**, **Compressor**, **True-Peak Limiter**, **Reverb**, and **Delay**.
-4. Click **Normalize -14 LUFS** on the Master Stereo Bus to bring the sequence to streaming/broadcast loudness, and verify the docked **Vertical Stereo VU Meter** on the far right (`M` momentary, `S` short-term, `I` integrated, and `TP` true peak staying safely below `0 dBFS`).
+2. On each audio track (`A1`, `A2`, ...), adjust **Gain (dB)** and **Pan**, use **`M`** (Mute) or **`S`** (Solo) to audition individual stems. The automation modes (`Read`, `Latch`, `Touch`, `Write`) can be chosen, and have no effect yet.
+3. Click **DSP Rack** on a track and switch on the **Compressor** to make loud moments softer. The sliders of the **EQ** only make the whole track louder or softer today. **High-Pass Filter**, **True-Peak Limiter**, **Reverb** and **Delay** have no effect yet.
+4. Click **Normalize -14 LUFS** on the Master Stereo Bus to bring the loudest peak near -14 dB. It does not measure loudness in LUFS yet, so check the result with another program before you send it to a broadcaster. In the docked **Vertical Stereo VU Meter** on the far right, `TP` is the loudest peak, which has to stay below 0. `M`, `S` and `I` all show the same average level.
 
 ## Step 7 — Export Your Finished Cut
 

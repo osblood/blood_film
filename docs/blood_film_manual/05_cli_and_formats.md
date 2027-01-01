@@ -39,6 +39,15 @@ In addition, **Markers CSV** (`File -> Export Markers CSV`) and **Captions** (`S
 | `hfilm run` | `hfilm run [--project PATH \| --demo] <script.jsonl> [--save-as out.bfilm]` | Execute a sequence of newline-delimited JSON commands |
 | `hfilm commands` | `hfilm commands [filter] [--json]` | List registered engine commands and parameter schemas |
 
+## Try It with the Demo Project
+
+```bash
+hfilm new demo.bfilm --demo --fps 24
+hfilm info --project demo.bfilm
+hfilm frame --project demo.bfilm --at 00:00:03:00 --out frame.png
+hfilm edl --project demo.bfilm --out cut.edl
+```
+
 ## End-to-End CLI Pipeline Example
 
 ```bash

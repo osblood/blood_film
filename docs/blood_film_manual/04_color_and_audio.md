@@ -48,19 +48,34 @@ Eight presets are available in the **Creative Looks** section and via `color.pre
 
 Switching to the **Audio** workspace focuses the **Audio Mixer** alongside the Media Bin, Program Monitor, Timeline, and the right-docked **Broadcast Vertical Stereo VU Meter**.
 
-<!-- mdbooklet:image width="100%" align="center" caption="Audio Mixer workspace featuring the Master Stereo Bus (-14 LUFS normalization), Per-Track DSP Effects Rack, and docked Broadcast Vertical Stereo VU Meter." -->
+<!-- mdbooklet:image width="100%" align="center" caption="Audio Mixer workspace featuring the Master Stereo Bus (its button -14 LUFS works on the peak), Per-Track DSP Rack (only the EQ volume and the compressor are heard), and docked Broadcast Vertical Stereo VU Meter." -->
 ![Audio Mixer workspace with Master Stereo Bus, Per-Track DSP Rack, and Vertical Stereo VU Meter](img/audio_mix_light.png)
 
 ### Master Bus and Per-Track Controls
 
-- **Master Stereo Bus:** Live Left/Right peak meters, peak `dBFS` badge (green nominal / red near 0 dBFS), and one-click **Normalize -14 LUFS** broadcast loudness targeting.
-- **Per-Track Strips (`A1`, `A2`, ...):** Mute (`M`), Solo (`S`), Automation Mode selector (`Read`, `Latch`, `Touch`, `Write`), Gain (`-36` to `+12 dB`), and equal-power Stereo Pan (`-1.0` to `+1.0`).
-- **Per-Track DSP Effects Rack (`DSP Rack` / `Hide DSP`):** Collapsible effects chain per audio track:
-  - **3-Band Parametric EQ** (Low, Mid, High `±12 dB`) + **High-Pass Filter** (`0–300 Hz`)
-  - **Compressor** (with Threshold `-36..0 dB`) + **True-Peak Limiter**
-  - **Reverb** and **Delay** sends
+**Not all controls are heard yet.** The window shows them, and keeps what you choose in the project. In the sound, both when you play and in the WAV, this is what they do today:
+
+| Control | Today |
+|---|---|
+| Gain, Pan, Mute, Solo | work |
+| Compressor and its threshold | work |
+| EQ: Low, Mid, High | make the whole track louder or softer, by a quarter of their sum. They do not change the tone |
+| High-Pass Filter, Reverb, Delay | no effect |
+| True-Peak Limiter | the switch has no effect. The whole mix is always limited softly |
+| Automation Mode | no effect |
+| Constant-Power Crossfades | changes only the first and last 10 ms of each clip |
+| Normalize -14 LUFS | brings the loudest peak near -14 dB. It does not measure loudness |
+| `M`, `S`, `I` in the meter | all three show the same average level, and not LUFS |
+| `TP` in the meter | the loudest sample |
+
+- **Master Stereo Bus:** Live Left/Right peak meters, peak `dBFS` badge (green nominal / red near 0 dBFS), and the button **Normalize -14 LUFS**, which works on the peak.
+- **Per-Track Strips (`A1`, `A2`, ...):** Mute (`M`), Solo (`S`), Automation Mode selector (`Read`, `Latch`, `Touch`, `Write`, no effect yet), Gain (`-36` to `+12 dB`), and equal-power Stereo Pan (`-1.0` to `+1.0`).
+- **Per-Track DSP Effects Rack (`DSP Rack` / `Hide DSP`):** Collapsible set of controls per audio track:
+  - **3-Band Parametric EQ** (Low, Mid, High `±12 dB`) (volume only, today) + **High-Pass Filter** (`0–300 Hz`, no effect yet)
+  - **Compressor** (with Threshold `-36..0 dB`) + **True-Peak Limiter** (no effect yet)
+  - **Reverb** and **Delay** sends (no effect yet)
   - **Constant-Power Crossfades** toggle
-- **Docked Vertical Stereo VU Meter:** Always visible on the right of the timeline (`64px` wide) with a 28-segment green/amber/red L/R bar graph, yellow peak-hold markers, `0` to `-57 dB` scale, and `M` / `S` / `I` / `TP` loudness readouts.
+- **Docked Vertical Stereo VU Meter:** Always visible on the right of the timeline (`64px` wide) with a 28-segment green/amber/red L/R bar graph, yellow peak-hold markers, `0` to `-57 dB` scale, and `M` / `S` / `I` / `TP` readouts (see the table above).
 
 ### Pure-Blood Audio Engine (`film_render.mix_audio`)
 
