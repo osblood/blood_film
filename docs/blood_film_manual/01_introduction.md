@@ -1,6 +1,6 @@
 # Introduction
 
-**Blood Film** (`hfilm` / `hfilm_ui`) is a native Blood GPU non-linear video editing studio written in the Blood programming language (`0.0.28`), inspired by **Adobe Premiere Pro**, **DaVinci Resolve**, and **Final Cut Pro**. It combines a broadcast three-point editing workflow, exact integer tick math, linear-light color grading and scopes, stereo audio mixing and DSP, open interchange formats, and an agent-first OSchema RPC backend for the Hero ecosystem and PoraUI.
+**Blood Film** (`hfilm` / `hfilm_ui`) is a native Blood GPU non-linear video editing studio written in the Blood programming language (`0.0.29`), inspired by **Adobe Premiere Pro**, **DaVinci Resolve**, and **Final Cut Pro**. It combines a broadcast three-point editing workflow, exact integer tick math, linear-light color grading and scopes, stereo audio mixing and DSP, open interchange formats, and an agent-first OSchema RPC backend for the Hero ecosystem and PoraUI.
 
 <!-- mdbooklet:image width="100%" align="center" caption="Blood Film Edit workspace in Light Broadcast theme with Media Bin, Source Monitor, Program Monitor, Multi-Track Timeline, and Vertical Stereo VU Meter." -->
 ![Blood Film Edit workspace in Light Broadcast theme](img/timeline_light.png)
