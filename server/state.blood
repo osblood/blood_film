@@ -39,9 +39,17 @@ pub fn session_to_info(project_id: str, s: film_engine.Session) -> film_server.p
 priv struct WorkspaceState {
     projects: Map<str, film_engine.Session>
     next_id: u64 = 1
+    /// The start of each new number. See `fresh_ids`.
+    ids: str = "proj_"
     started_at_s: u64 = 0
+    /// For each of them the number of its last change. None: not changed since the start.
+    marks: Map<str, u64> = Map.new()
+    changes: u64 = 0
     commands_run: u64 = 0
 }
+
+/// Notes that this one changed.
+priv fn WorkspaceState.touch(mut st: WorkspaceState, id: str) { st.changes += 1; let _ = st.marks.insert(id.clone(), st.changes) }
 
 /// Monotonic/wall clock seconds helper for uptime reporting.
 pub fn now_seconds() -> u64 needs { std.sys.Clock } {
@@ -56,23 +64,27 @@ pub shareable service Store {
     fn remove(project_id: str) -> bool
     fn list_info() -> Vec<film_server.project.ProjectInfo>
     fn bump_commands()
+    /// What is open, for `keep_open`.
+    fn pending(written: Written) -> Vec<Work>
     fn health(now_s: u64) -> film_server.system.Health
 }
 
-priv fn new_workspace_mutex(started_at_s: u64) -> std.sync.Mutex<WorkspaceState> {
+priv fn new_workspace_mutex(started_at_s: u64, open: Map<str, film_engine.Session>, ids: str) -> std.sync.Mutex<WorkspaceState> {
     std.sync.Mutex.new(WorkspaceState {
-        projects: Map.new(), next_id: 1, started_at_s, commands_run: 0
+        projects: open.clone(), next_id: 1, ids: ids.clone(), started_at_s, commands_run: 0
     })
 }
 
-pub layer Store.New(started_at_s: u64): Store {
-    let state: std.sync.Mutex<WorkspaceState> = new_workspace_mutex(started_at_s)
+/// `open`: what is open from the start. `ids`: the start of each new number.
+pub layer Store.New(started_at_s: u64, open: Map<str, film_engine.Session>, ids: str): Store {
+    let state: std.sync.Mutex<WorkspaceState> = new_workspace_mutex(started_at_s, open, ids)
 
     fn insert_new(move session: film_engine.Session) -> str {
         state.with { mut st =>
-            let pid = "proj_${st.next_id}"
+            let pid = "${st.ids}${st.next_id}"
             st.next_id += 1
             let _ = st.projects.insert(pid.clone(), move session)
+            st.touch(pid)
             pid
         }
     }
@@ -85,6 +97,7 @@ pub layer Store.New(started_at_s: u64): Store {
         state.with { mut st =>
             if !st.projects.contains(project_id) { return false }
             let _ = st.projects.insert(project_id.clone(), move session)
+            st.touch(project_id)
             true
         }
     }
@@ -108,6 +121,8 @@ pub layer Store.New(started_at_s: u64): Store {
     fn bump_commands() {
         state.with { mut st => st.commands_run += 1 }
     }
+
+    fn pending(written: Written) -> Vec<Work> { state.with { mut st => pending(st.projects, st.marks, written) } }
 
     fn health(now_s: u64) -> film_server.system.Health {
         state.with { mut st =>

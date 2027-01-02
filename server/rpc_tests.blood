@@ -23,7 +23,7 @@ priv fn anon_session() -> rpcbin.SessionInfo {
 }
 
 test "OSchema RPC end-to-end: project, timeline, color grade, render, interchange, undo, close, health" {
-    provide { std.sys.MemFs, std.sys.Clock.Live, Store.New(0), rpcbin.Caller.Is(admin_session()) } {
+    provide { std.sys.MemFs, std.sys.Clock.Live, Store.New(0, Map.new(), "proj_"), rpcbin.Caller.Is(admin_session()) } {
         provide { AllDomains } {
             // 1. System ping & initial health
             assert film_server.system.SystemApi.ping()?
@@ -134,7 +134,7 @@ test "OSchema RPC end-to-end: project, timeline, color grade, render, interchang
 }
 
 test "anonymous callers are rejected on protected RPC domains while ping remains public" {
-    provide { std.sys.MemFs, std.sys.Clock.Live, Store.New(0), rpcbin.Caller.Is(anon_session()) } {
+    provide { std.sys.MemFs, std.sys.Clock.Live, Store.New(0, Map.new(), "proj_"), rpcbin.Caller.Is(anon_session()) } {
         provide { AllDomains } {
             assert film_server.system.SystemApi.ping()?
             let denied = false

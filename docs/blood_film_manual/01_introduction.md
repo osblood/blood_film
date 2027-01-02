@@ -58,6 +58,7 @@ A finished film editor does far more: it opens what comes from a camera, and it 
 ## How far it is
 
 - **It works:** cutting, titles, colour, transitions, undo up to 100 steps, mixing to WAV, and the lists. Automatic tests cover the library, the service and the window: see [Testing](06_development_and_testing.md).
+- **Open work of the service stays open over a stop:** it is written some seconds after each change. Only what you could undo is gone then.
 - **Missing: video files.** You cannot open one, and you cannot write one. You get single pictures, a row of pictures, or WAV.
 - **Part of the sound screen has no effect.** Loudness, left and right, silent, solo and the compressor work. Reverb, delay, the high-pass filter, the switch of the limiter and the automation modes change nothing that you hear. The three sliders of the EQ only make the whole track louder or softer.
 - **Normalize -14 LUFS** looks at the loudest peak. It does not measure loudness as LUFS does, and the meter does not either. Do not trust them for a broadcaster.

@@ -12,7 +12,7 @@ pub bundle AllDomains = {
 }
 
 /// Top-level `rpcbin.Handler` dispatching incoming binary RPC calls across all domains.
-pub layer App: rpcbin.Handler needs { Store, std.sys.Fs, std.sys.Clock } {
+pub layer App(folder: str, written: std.sync.Mutex<Written>, writing: std.sync.Mutex<Writing>): rpcbin.Handler needs { Store, std.sys.Fs, std.sys.Clock, std.sys.Stdio } {
     fn run(index: u64, who: rpcbin.SessionInfo, params: Vec<u8>) -> Vec<u8> fails { rpcbin.Fault, rpcbin.Malformed } {
         provide { rpcbin.Caller.Is(who) } {
             provide { AllDomains } { rpc_dispatch(index, who, params)? }
@@ -24,6 +24,9 @@ pub layer App: rpcbin.Handler needs { Store, std.sys.Fs, std.sys.Clock } {
             provide { AllDomains } { rpc_follow(index, who, query)? }
         }
     }
+
+    fn rest() -> rpcbin.Resting { resting_of(writing) }
+    fn closing() { keep_last(folder, written, writing) }
 }
 
 priv fn about(carried_meta: rpcbin.Carried) -> command_line.About {
@@ -39,12 +42,17 @@ priv fn about(carried_meta: rpcbin.Carried) -> command_line.About {
     }
 }
 
-priv fn serve_with(server: rpcbin.Server, bus: rpcbin.Bus, started: u64, watch: std.sys.SignalWatcher) -> u8
+priv fn serve_with(server: rpcbin.Server, bus: rpcbin.Bus, folder: str, written: std.sync.Mutex<Written>, writing: std.sync.Mutex<Writing>, open: Map<str, film_engine.Session>, watch: std.sys.SignalWatcher) -> u8
     needs { std.os.Libc, std.sys.Net, std.sys.Fs, std.sys.Clock, std.sys.Poll, std.sys.Stdio, std.sys.Signals, std.tasks.Tasks }
 {
-    provide { Store.New(started) } {
-        provide { App } {
-            rpcbin.serve_until_told(server, bus, watch)
+    provide { Store.New(now_seconds(), open, fresh_ids("proj")) } {
+        scope {
+            let keeper = fork { keep_loop(folder, written, writing) }
+            let code = provide { App(folder, written, writing) } {
+                rpcbin.serve_until_told(server, bus, watch)
+            }
+            std.tasks.Task.cancel(move keeper)
+            code
         }
     }
 }
@@ -68,8 +76,15 @@ priv fn run_server(service_name: str, info: command_line.About) -> u8
         methods: rpc_methods(service_name)
         carried: info.carried.clone()
     }
+    let folder = open_folder(service_name)
+    let (open, in_folder, wrong) = open_again(folder)
+    for w in wrong { std.sys.Stdio.eprintln("$service_name: cannot open again: $w") }
+    let written = std.sync.Mutex.new(in_folder)
+    defer { let _ = std.sync.Mutex.into_inner(move written) }
+    let writing = std.sync.Mutex.new(Writing {})
+    defer { let _ = std.sync.Mutex.into_inner(move writing) }
     let bus = rpcbin.Bus.new()
-    let code = serve_with(server, bus, now_seconds(), watch)
+    let code = serve_with(server, bus, folder, written, writing, open, watch)
     rpcbin.Bus.close(move bus)
     code
 }
